@@ -3690,6 +3690,82 @@ fn licenses_page_lists_what_is_in_the_build() {
     shot(&mut h, "licenses");
 }
 
+/// View: Show Problems lists every file's errors, warnings and notes (not hints), the
+/// current file first; the keys move through it, Enter opens a problem in its file, Copy
+/// copies it, typing edits nothing, and Esc hides it.
+#[test]
+fn problems_list() {
+    use crate::app::{Focus, PanelTab, ProblemRow};
+    use crate::commands::Command;
+    let d = project(
+        "problems",
+        &[("src/a.rs", "let x = 1;\nlet y = 2;\n"), ("b.rs", "fn f() {\n    g();\n}\n")],
+    );
+    let mut h = harness(&d);
+    h.state_mut().app.open_file(&d.join("b.rs"), true);
+    h.state_mut().app.open_file(&d.join("src/a.rs"), true);
+    steps(&mut h, 2);
+    let diag = |l: usize, a: usize, sev: u8, m: &str| crate::app::Diag {
+        start: Pos { line: l, col: a },
+        end: Pos { line: l, col: a + 1 },
+        severity: sev,
+        message: m.into(),
+        raw: serde_json::Value::Null,
+    };
+    let app = &mut h.state_mut().app;
+    app.diagnostics.insert(d.join("b.rs"), vec![diag(1, 4, 1, "cannot find function `g`")]);
+    app.diagnostics.insert(
+        d.join("src/a.rs"),
+        vec![
+            diag(1, 4, 2, "unused variable: `y`"),
+            diag(0, 4, 1, "mismatched types\nexpected u8"),
+            diag(0, 0, 4, "a hint"),
+        ],
+    );
+    app.run(Command::ToggleProblems);
+    steps(&mut h, 2);
+    let app = &h.state().app;
+    assert!(app.panel.visible && app.panel.tab == PanelTab::Problems);
+    assert_eq!(app.focus, Focus::Problems);
+    assert_eq!(app.problem_counts(), (2, 1));
+    let rows = app.problem_rows();
+    let shape: Vec<String> = rows
+        .iter()
+        .map(|r| match r {
+            ProblemRow::File { path, count } => format!("{} {count}", app.rel(path)),
+            ProblemRow::Problem { at, severity, .. } => format!("{}:{} {severity}", at.line + 1, at.col + 1),
+        })
+        .collect();
+    // The current file (src/a.rs) first, problems by position, no hint.
+    assert_eq!(shape, ["src/a.rs 2", "1:5 1", "2:5 2", "b.rs 1", "2:5 1"]);
+    shot(&mut h, "problems");
+    // Typing edits nothing while the list has focus.
+    typ(&mut h, "x");
+    assert_eq!(h.state().app.buf().unwrap().lines[0], "let x = 1;");
+    // Down to b.rs's problem; Copy copies it; Enter opens it there.
+    for _ in 0..4 {
+        press(&mut h, Modifiers::NONE, Key::ArrowDown);
+    }
+    assert_eq!(h.state().app.problems.sel, 4);
+    h.state_mut().app.on_copy(false);
+    assert_eq!(
+        h.state().app.pending_copy.as_deref(),
+        Some("b.rs:2:5: cannot find function `g`")
+    );
+    press(&mut h, Modifiers::NONE, Key::Enter);
+    let app = &h.state().app;
+    assert_eq!(app.focus, Focus::Editor);
+    let b = app.buf().unwrap();
+    assert!(b.path.as_ref().unwrap().ends_with("b.rs"));
+    assert_eq!(b.cursor, Pos { line: 1, col: 4 });
+    // The shortcut shows it again; Esc hides it.
+    press(&mut h, CMD | Modifiers::SHIFT, Key::M);
+    assert_eq!(h.state().app.focus, Focus::Problems);
+    press(&mut h, Modifiers::NONE, Key::Escape);
+    assert!(!h.state().app.panel.visible);
+    assert_eq!(h.state().app.focus, Focus::Editor);
+}
+
 #[test]
 fn diagnostic_under_the_cursor_shows_in_the_status_bar() {
     let d = project("diag-status", &[("a.rs", "let x = 1;\nlet y = 2;\n")]);

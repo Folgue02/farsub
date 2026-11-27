@@ -97,6 +97,14 @@ impl App {
         {
             return true;
         }
+        if self.focus == Focus::Problems && self.problems_shown() {
+            if let Some(cmd) = self.keymap.lookup(k, Ctx::Global) {
+                self.run(cmd);
+            } else {
+                self.problems_key(k);
+            }
+            return true;
+        }
         if self.focus == Focus::Console && self.console_shown() {
             if self.input_key(k) {
                 return true;
@@ -205,6 +213,8 @@ impl App {
                 }
                 None if self.focus == Focus::Sidebar && self.sidebar_visible => self.tree_char(c),
                 None if in_pomodoro => self.pomodoro_char(c),
+                // The Problems list takes no typing.
+                None if self.focus == Focus::Problems => {}
                 None => self.editor_text(c),
             }
         }
@@ -227,6 +237,7 @@ impl App {
             None if self.focus == Focus::Sidebar && self.sidebar_visible => {
                 self.run(Command::SidebarPaste)
             }
+            None if self.focus == Focus::Problems => {}
             None => self.paste_text(s.to_string()),
         }
     }
@@ -256,6 +267,13 @@ impl App {
         if self.focus == Focus::Console && self.console_shown() {
             if let Some(t) = self.console_selection_text() {
                 self.pending_copy = Some(t);
+            }
+            return;
+        }
+        // In the Problems list, Copy copies the selected problem: "path:line:col: message".
+        if self.focus == Focus::Problems {
+            if !cut {
+                self.pending_copy = self.problem_text(self.problems.sel);
             }
             return;
         }

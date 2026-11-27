@@ -28,6 +28,7 @@ use crate::project::{self, Last, Project, Recent};
 use crate::tree::Tree;
 use crate::workspace::{BufferState, Workspace};
 
+pub use problems::{ProblemRow, ProblemsView};
 pub use timers::{FieldKind, TimerAction, TimerDialog, TimerKind};
 pub use find::{FindField, FindMode, FindOpt, FindPanel, opt_command, opt_name};
 use helpers::*;
@@ -47,6 +48,7 @@ mod lsp_client;
 mod menus;
 mod modal;
 mod palettes;
+mod problems;
 mod timers;
 mod panel;
 mod run;
@@ -116,6 +118,8 @@ pub enum Focus {
     Sidebar,
     Console,
     Terminal,
+    /// The Problems list in the bottom panel.
+    Problems,
     /// The find panel's fields.
     Find,
 }
@@ -124,6 +128,7 @@ pub enum Focus {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum PanelTab {
     Terminal(usize),
+    Problems,
     Console,
 }
 
@@ -458,6 +463,8 @@ pub struct App {
     pub lsp: Manager,
     lsp_warned: HashSet<String>,
     pub diagnostics: HashMap<PathBuf, Vec<Diag>>,
+    /// The Problems list's selection and scroll.
+    pub problems: ProblemsView,
     pub files: HashMap<PathBuf, Vec<String>>,
     indexing: HashSet<PathBuf>,
     pub search: Option<String>,
@@ -598,6 +605,7 @@ impl App {
             lsp: Manager::new(tx.clone()),
             lsp_warned: HashSet::new(),
             diagnostics: HashMap::new(),
+            problems: ProblemsView::default(),
             files: HashMap::new(),
             indexing: HashSet::new(),
             search: None,

@@ -1,4 +1,4 @@
-//! GUI: the bottom panel: terminals and console.
+//! GUI: the bottom panel: terminals, the Problems list and the console.
 
 use super::*;
 
@@ -46,6 +46,15 @@ impl Gui {
                 )
             })
             .collect();
+        let (errs, warns) = self.app.problem_counts();
+        tabs.push((
+            PanelTab::Problems,
+            if errs + warns == 0 {
+                "PROBLEMS".into()
+            } else {
+                format!("PROBLEMS {}", errs + warns)
+            },
+        ));
         tabs.push((PanelTab::Console, "CONSOLE".into()));
         let mut clicked = None;
         let mut close: Option<usize> = None;
@@ -126,7 +135,7 @@ impl Gui {
         if let Some(id) = close {
             self.app.close_terminal(id);
         }
-        if let Some((tab, pos)) = context {
+        if let Some((tab, pos)) = context.filter(|(t, _)| *t != PanelTab::Problems) {
             self.app.panel.tab = tab;
             let kind = if tab == PanelTab::Console {
                 crate::menu::ContextKind::Console
@@ -165,7 +174,7 @@ impl Gui {
         ) {
             match self.app.panel.tab {
                 PanelTab::Terminal(id) => self.app.close_terminal(id),
-                PanelTab::Console => {
+                PanelTab::Console | PanelTab::Problems => {
                     self.app.panel.visible = false;
                     self.app.focus = Focus::Editor;
                 }
@@ -182,16 +191,141 @@ impl Gui {
         }
         if let Some(tab) = clicked {
             self.app.panel.tab = tab;
-            self.app.focus = if tab == PanelTab::Console {
-                Focus::Console
-            } else {
-                Focus::Terminal
+            self.app.focus = match tab {
+                PanelTab::Console => Focus::Console,
+                PanelTab::Problems => Focus::Problems,
+                PanelTab::Terminal(_) => Focus::Terminal,
             };
         }
         let body = Rect::from_min_max(Pos2::new(r.left(), head.bottom()), r.max);
         match self.app.panel.tab {
             PanelTab::Terminal(id) => self.draw_terminal(ui, p, body, id, c, None),
+            PanelTab::Problems => self.draw_problems(ui, p, body, c),
             PanelTab::Console => self.draw_console(ui, p, body, c),
+        }
+    }
+
+    /// The Problems list: a row per file (icon, name, folder, count), then a row per
+    /// problem (severity mark, first line of the message, line:column). A click opens
+    /// the problem in its file.
+    pub(super) fn draw_problems(&mut self, ui: &mut egui::Ui, p: &Painter, r: Rect, c: &Palette) {
+        use crate::app::ProblemRow;
+        let focused = self.app.focus == Focus::Problems && self.app.modal.is_none();
+        let bg = terminal_bg(c);
+        let rows = self.app.problem_rows();
+        let font = FontId::proportional(UI_SIZE);
+        let small = FontId::proportional(UI_SIZE - 1.5);
+        let rh = 22.0;
+        let inner = r.shrink2(Vec2::new(0.0, 4.0));
+        if rows.is_empty() {
+            p.text(
+                Pos2::new(inner.left() + 14.0, inner.top() + rh / 2.0),
+                Align2::LEFT_CENTER,
+                "No problems. Errors and warnings from language servers show up here.",
+                font,
+                c.dim,
+            );
+            return;
+        }
+        let shown = ((inner.height() / rh).floor() as usize).max(1);
+        let v = &mut self.app.problems;
+        v.sel = v.sel.min(rows.len() - 1);
+        if v.followed != Some(v.sel) {
+            v.followed = Some(v.sel);
+            if v.sel < v.scroll {
+                v.scroll = v.sel;
+            } else if v.sel >= v.scroll + shown {
+                v.scroll = v.sel + 1 - shown;
+            }
+        }
+        let resp = ui.interact(inner, Id::unique("problems"), Sense::click());
+        if resp.hovered() {
+            let dy = ui.ctx().input(|i| i.smooth_scroll_delta.y);
+            if dy != 0.0 {
+                self.term_scroll_acc += dy / rh;
+                let n = self.term_scroll_acc.trunc();
+                self.term_scroll_acc -= n;
+                let v = &mut self.app.problems;
+                v.scroll = (v.scroll as isize - n as isize).max(0) as usize;
+            }
+        }
+        let v = &mut self.app.problems;
+        v.scroll = v.scroll.min(rows.len().saturating_sub(shown));
+        let (scroll, sel) = (v.scroll, v.sel);
+        let clip = p.with_clip_rect(inner);
+        let hover_row = resp
+            .hover_pos()
+            .map(|pt| scroll + ((pt.y - inner.top()) / rh).floor() as usize)
+            .filter(|&i| i < rows.len());
+        for (k, row) in rows.iter().enumerate().skip(scroll).take(shown + 1) {
+            let top = inner.top() + (k - scroll) as f32 * rh;
+            let rr = Rect::from_min_size(Pos2::new(inner.left(), top), Vec2::new(inner.width(), rh));
+            if k == sel {
+                let fill = if focused { c.sel } else { mix(bg, c.sel, 0.5) };
+                clip.rect_filled(rr, 0.0, fill);
+            } else if hover_row == Some(k) {
+                clip.rect_filled(rr, 0.0, mix(bg, c.fg, 0.05));
+            }
+            let y = rr.center().y;
+            match row {
+                ProblemRow::File { path, count } => {
+                    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                    draw_icon(&clip, &self.app.config, &mut self.icon_tex, Pos2::new(rr.left() + 20.0, y), &name, false, false, 1.0, bg);
+                    let t = clip.text(Pos2::new(rr.left() + 32.0, y), Align2::LEFT_CENTER, &name, font.clone(), c.fg);
+                    let rel = self.app.rel(path);
+                    let dir = rel.strip_suffix(name.as_str()).unwrap_or("").trim_end_matches(['/', '\\']);
+                    let mut x = t.right() + 8.0;
+                    if !dir.is_empty() {
+                        x = clip.text(Pos2::new(x, y), Align2::LEFT_CENTER, dir, small.clone(), c.dim).right() + 8.0;
+                    }
+                    let badge = format!("{count}");
+                    let bw = ui.ctx().fonts_mut(|f| f.layout_no_wrap(badge.clone(), small.clone(), c.fg).size().x) + 12.0;
+                    let br = Rect::from_min_size(Pos2::new(x, y - 8.0), Vec2::new(bw, 16.0));
+                    clip.rect_filled(br, 8.0, mix(bg, c.fg, 0.12));
+                    clip.text(br.center(), Align2::CENTER_CENTER, badge, small.clone(), c.fg);
+                }
+                ProblemRow::Problem { at, severity, message, .. } => {
+                    let mark = Pos2::new(rr.left() + 40.0, y);
+                    match severity {
+                        1 => {
+                            clip.circle_filled(mark, 5.0, c.err);
+                            let k = 2.2;
+                            let st = Stroke::new(1.4, bg);
+                            clip.line_segment([mark + Vec2::new(-k, -k), mark + Vec2::new(k, k)], st);
+                            clip.line_segment([mark + Vec2::new(-k, k), mark + Vec2::new(k, -k)], st);
+                        }
+                        2 => {
+                            clip.add(egui::Shape::convex_polygon(
+                                vec![mark + Vec2::new(0.0, -5.5), mark + Vec2::new(5.5, 4.5), mark + Vec2::new(-5.5, 4.5)],
+                                c.warn,
+                                Stroke::NONE,
+                            ));
+                            clip.text(mark + Vec2::new(0.0, 1.2), Align2::CENTER_CENTER, "!", FontId::proportional(8.5), bg);
+                        }
+                        _ => {
+                            clip.circle_stroke(mark, 4.5, Stroke::new(1.4, c.info));
+                        }
+                    }
+                    let pos = format!("{}:{}", at.line + 1, at.col + 1);
+                    let first = message.lines().next().unwrap_or("");
+                    let pr = clip.text(Pos2::new(rr.right() - 12.0, y), Align2::RIGHT_CENTER, &pos, small.clone(), c.dim);
+                    let msg_clip = clip.with_clip_rect(Rect::from_min_max(rr.min, Pos2::new(pr.left() - 16.0, rr.bottom())).intersect(inner));
+                    msg_clip.text(Pos2::new(rr.left() + 54.0, y), Align2::LEFT_CENTER, first, font.clone(), c.fg);
+                }
+            }
+        }
+        if let Some(i) = hover_row {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            if resp.clicked() {
+                self.app.open_problem(i, true);
+            }
+        } else if resp.clicked() {
+            self.app.focus = Focus::Problems;
+        }
+        if let Some(ProblemRow::Problem { message, .. }) = hover_row.and_then(|i| rows.get(i))
+            && message.contains('\n')
+        {
+            resp.on_hover_text(message.clone());
         }
     }
 

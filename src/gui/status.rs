@@ -23,25 +23,45 @@ impl Gui {
                 let n = b.text_range(a, z).chars().count();
                 left.push_str(&format!("; {n} characters selected"));
             }
-            if let Some(ds) = b.path.as_ref().and_then(|p| app.diagnostics.get(p)) {
+        }
+        // The file's errors and warnings; a click shows the Problems list.
+        let counts = text_buf
+            .and_then(|b| b.path.as_ref())
+            .and_then(|p| app.diagnostics.get(p))
+            .map(|ds| {
                 let e = ds.iter().filter(|d| d.severity == 1).count();
                 let w = ds.iter().filter(|d| d.severity == 2).count();
-                if e + w > 0 {
-                    left.push_str(&format!(
-                        "    {e} error{}, {w} warning{}",
-                        if e == 1 { "" } else { "s" },
-                        if w == 1 { "" } else { "s" }
-                    ));
-                }
-            }
-        }
-        let x = p.text(
+                (e, w)
+            })
+            .filter(|(e, w)| e + w > 0)
+            .map(|(e, w)| {
+                format!(
+                    "{e} error{}, {w} warning{}",
+                    if e == 1 { "" } else { "s" },
+                    if w == 1 { "" } else { "s" }
+                )
+            });
+        let mut x = p.text(
             Pos2::new(r.left() + 10.0, y),
             Align2::LEFT_CENTER,
             &left,
             font.clone(),
             c.dim,
         );
+        let mut open_problems = false;
+        if let Some(counts) = counts {
+            let at = Pos2::new(if left.is_empty() { x.left() } else { x.right() + 20.0 }, y);
+            let cr = p.text(at, Align2::LEFT_CENTER, &counts, font.clone(), c.dim);
+            let hit = cr.expand2(Vec2::new(6.0, 3.0));
+            let resp = ui.interact(hit, Id::unique("status-problems"), Sense::click());
+            if resp.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                p.rect_filled(hit, 3.0, mix(c.chrome, c.fg, 0.08));
+                p.text(at, Align2::LEFT_CENTER, &counts, font.clone(), c.fg);
+            }
+            open_problems = resp.on_hover_text("Show Problems").clicked();
+            x = x.union(cr);
+        }
         // A status message, else the diagnostic under the cursor (else on its line), the
         // most severe first, colored by severity.
         let msg = app
@@ -130,6 +150,9 @@ impl Gui {
         let rr = Rect::from_min_max(Pos2::new(x_right, r.top()), r.max);
         if let Some(cmd) = clicked {
             self.app.run(cmd);
+        }
+        if open_problems {
+            self.app.toggle_problems();
         }
         if let Some((m, col)) = msg {
             let clip = p.with_clip_rect(Rect::from_min_max(

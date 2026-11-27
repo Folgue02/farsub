@@ -381,6 +381,7 @@ impl App {
                 self.console.wrap = !self.console.wrap;
                 self.console.hscroll = 0.0;
             }
+            ToggleProblems => self.toggle_problems(),
             ToggleConsole => {
                 if self.console_shown() && self.focus == Focus::Console {
                     self.panel.visible = false;

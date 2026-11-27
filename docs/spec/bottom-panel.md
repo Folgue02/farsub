@@ -1,7 +1,7 @@
 # Bottom panel
 
 One panel, tabs in its header: one tab per terminal ("TERMINAL n: <title>", the title is
-the shell name or what the program sets), then CONSOLE. Every terminal tab has its own ×
+the shell name or what the program sets), then PROBLEMS, then CONSOLE. Every terminal tab has its own ×
 (shown on the active/hovered tab); middle-click also closes it. Header buttons: `+` new
 terminal, `x` kills the current terminal (or hides the panel on the console tab).
 
@@ -52,6 +52,24 @@ terminal, `x` kills the current terminal (or hides the panel on the console tab)
 - Terminal: Kill Terminal kills the focused terminal, whether it's in the panel or a
   tab, without asking (killing is what it was asked to do). Closing a running
   terminal's tab with its × or Cmd+W asks first.
+
+## Problems (decided 2026-11-27)
+
+- **View: Show Problems** (**Cmd+Shift+M**, View menu, or a click on the status bar's
+  "N errors, M warnings") shows the PROBLEMS tab and focuses it; again while it has
+  focus hides the panel. The tab reads "PROBLEMS n", n being the errors and warnings in
+  every file.
+- It lists what the language servers reported, for every file they reported on: a row
+  per file (icon, name, its folder dimmed, a count), then a row per problem (a red ✕ for
+  errors, a yellow ! for warnings, a blue ring for notes; the message's first line, the
+  whole message on hover; line:column on the right). Hints (severity 4, such as
+  "unused" fading) are left out. The current file comes first, then the others by
+  path; problems go by position. It updates as servers report.
+- Keys: Up/Down, Page Up/Down, Home/End select a row; Enter opens it (the problem's
+  place in its file, or the file) and moves the keys to the file; Cmd+C copies the
+  selected row as `path:line:col: message`; Esc hides the panel. Typing and pasting do
+  nothing there. A click on a row opens it the same way; the wheel scrolls.
+- No problems: "No problems. Errors and warnings from language servers show up here."
 
 ## Console (app log)
 

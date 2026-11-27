@@ -149,6 +149,7 @@ pub fn default_label(cmd: Command) -> String {
         CloseTerminal => Some("Kill Terminal"),
         LspInfo => Some("LSP Info"),
         ToggleConsole => Some("Show Console"),
+        ToggleProblems => Some("Show Problems"),
         ToggleTerminal => Some("Terminal"),
         NewTerminal => Some("New Terminal"),
         Indentation => Some("Indentation…"),

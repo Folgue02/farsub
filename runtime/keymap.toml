@@ -537,6 +537,11 @@ command = "lsp_info"
 keys = "Ctrl+`"
 command = "toggle_terminal"
 
+# Every error and warning the language servers reported, by file.
+[[keys]]
+keys = "Cmd+Shift+M"
+command = "toggle_problems"
+
 [[keys]]
 keys = "Ctrl+Shift+`"
 command = "new_terminal"

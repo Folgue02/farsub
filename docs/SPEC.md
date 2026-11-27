@@ -26,8 +26,8 @@ the command, `.farsub-project` / `.farsub-workspace` files, config and data fold
 - [File icons](spec/file-icons.md): built-in icons and icon packages
 - [Completion](spec/completion.md): the LSP completion list
 - [Goto Anything](spec/goto-anything.md): the file finder
-- [Bottom panel](spec/bottom-panel.md): terminals (in the panel or as editor tabs) and
-  the console
+- [Bottom panel](spec/bottom-panel.md): terminals (in the panel or as editor tabs), the
+  Problems list and the console
 - [Context menus](spec/context-menus.md)
 - [Packages](spec/packages.md)
 - [Sidebar](spec/sidebar.md)

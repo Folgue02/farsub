@@ -446,6 +446,12 @@ the Menu key opens it from the keyboard). The items are data: edit `[context.edi
 `[context.sidebar]`, `[context.tab]`, `[context.terminal]` or `[context.console]` in
 `menus.toml`.
 
+## Problems
+
+**Cmd+Shift+M** ("View: Show Problems", or a click on the status bar's error count) lists
+every error and warning the language servers reported, file by file, in the bottom
+panel. Up/Down select, Enter jumps to the problem, Cmd+C copies it, Esc hides the list.
+
 ## Console
 
 "View: Show Console" in the command palette (or View → Show Console) shows the app log: status
