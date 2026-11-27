@@ -293,6 +293,8 @@ pub struct Buffer {
     pub pinned: bool,
     /// A terminal shown as an editor tab: the id of its terminal in `App::terminals`.
     pub term: Option<usize>,
+    /// The pomodoro tab (the timer drawn large, with its controls).
+    pub pomodoro: bool,
     /// With word wrap: which visual row of the `scroll_y` line is at the top.
     pub scroll_row: usize,
     /// Pixels the top row is scrolled past (smooth scrolling between whole rows).
@@ -373,6 +375,7 @@ impl Buffer {
             results: None,
             pinned: false,
             term: None,
+            pomodoro: false,
             scroll_row: 0,
             scroll_px: 0.0,
             want_vx: None,
@@ -394,6 +397,11 @@ impl Buffer {
         } else {
             s
         }
+    }
+
+    /// A tab that isn't text: a terminal or the pomodoro.
+    pub fn is_view(&self) -> bool {
+        self.term.is_some() || self.pomodoro
     }
 
     pub fn name(&self) -> String {

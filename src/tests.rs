@@ -3725,6 +3725,78 @@ fn diagnostic_under_the_cursor_shows_in_the_status_bar() {
     assert_eq!(at(&mut h, 1, 0), None);
 }
 
+/// A middle click on the pomodoro widget opens the pomodoro tab (one at most); in it,
+/// Space starts and pauses, S skips and R resets; the title shows the time left; closing
+/// it leaves the pomodoro running, and it isn't kept in the workspace.
+#[test]
+fn pomodoro_tab() {
+    use crate::commands::Command;
+    use crate::timers::{Phase, Run};
+    let d = project("pomotab", &[("a.txt", "hello\n")]);
+    let mut h = harness(&d);
+    h.state_mut().app.open_file(&d.join("a.txt"), true);
+    steps(&mut h, 3);
+    let tab = |h: &Harness<'static, Gui>| h.state().app.buffers.iter().position(|b| b.pomodoro);
+    // Find the pomodoro segment (left of the clock) by middle-clicking along the strip.
+    let ed = h.state().editor_rect_for_test();
+    let y = ed.top() - 16.0;
+    let mut x = ed.right() - 60.0;
+    while tab(&h).is_none() && x > ed.right() - 260.0 {
+        let at = egui::Pos2::new(x, y);
+        h.event(Event::PointerMoved(at));
+        steps(&mut h, 1);
+        for pressed in [true, false] {
+            h.event(Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Middle,
+                pressed,
+                modifiers: Modifiers::NONE,
+            });
+            steps(&mut h, 1);
+        }
+        x -= 4.0;
+    }
+    let i = tab(&h).expect("a middle click on the pomodoro opens its tab");
+    assert!(h.state().app.modal.is_none(), "no dialog");
+    assert_eq!(h.state().app.cur, i);
+    assert_eq!(h.state().app.buffers[i].title.as_deref(), Some("Pomodoro"));
+    // Space starts: the title shows the time left.
+    typ(&mut h, " ");
+    assert!(h.state().app.timers.pomodoro.is_running());
+    let title = h.state().app.buffers[i].title.clone().unwrap();
+    assert!(title == "Pomodoro 25:00" || title == "Pomodoro 24:59", "{title}");
+    shot(&mut h, "pomodoro_tab");
+    // Part-way through: the arc lies on the track (the same ring, drawn over it).
+    let ends = crate::timers::now() + 18 * 60 + 42;
+    h.state_mut().app.timers.pomodoro.run = Run::Running { ends };
+    steps(&mut h, 2);
+    shot(&mut h, "pomodoro_tab_partial");
+    typ(&mut h, " ");
+    assert!(matches!(h.state().app.timers.pomodoro.run, Run::Paused { .. }));
+    typ(&mut h, "s");
+    assert_eq!(h.state().app.timers.pomodoro.phase, Phase::ShortBreak);
+    typ(&mut h, "r");
+    assert_eq!(h.state().app.timers.pomodoro.run, Run::Idle);
+    // The text file is untouched; editing commands do nothing in the tab.
+    h.state_mut().app.run(Command::Undo);
+    assert_eq!(h.state().app.buffers[0].lines, vec!["hello", ""]);
+    // The command switches to the same tab rather than opening another.
+    h.state_mut().app.set_cur(0);
+    h.state_mut().app.run(Command::PomodoroTab);
+    steps(&mut h, 2);
+    assert_eq!(h.state().app.buffers.iter().filter(|b| b.pomodoro).count(), 1);
+    assert_eq!(h.state().app.cur, i);
+    assert!(h.state().app.capture_workspace().buffers.iter().all(|b| b.path.is_some()));
+    // Closing the tab doesn't stop the pomodoro.
+    typ(&mut h, " ");
+    h.state_mut().app.run(Command::CloseBuffer);
+    steps(&mut h, 2);
+    assert!(tab(&h).is_none());
+    assert!(h.state().app.timers.pomodoro.is_running());
+    h.state_mut().app.timers.pomodoro.reset();
+    h.state_mut().app.timers.changed();
+}
+
 #[test]
 fn clock_pomodoro_and_alarm_widgets() {
     use crate::app::TimerKind;

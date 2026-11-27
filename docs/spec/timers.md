@@ -11,10 +11,25 @@ widens to show its time when used. They're hidden when the strip is too narrow
   between them: left of it the mouse goes to the tabs, right of it to the widgets
   (no dead band), and a tab scrolled into view stops there.
 - **Hover** highlights a segment (like sidebar rows) and shows a tooltip with its state;
-  **click** opens its setup dialog. A segment that's **flashing** after an alert stops
+  **click** opens its setup dialog (a middle click on the pomodoro opens its tab, below). A segment that's **flashing** after an alert stops
   on a click instead (the next click opens the dialog).
 - Commands (palette, Tools menu): Timers: Pomodoro…, Timers: Start / Pause Pomodoro,
-  Timers: Alarm…, Timers: Clock….
+  Timers: Open Pomodoro Tab, Timers: Alarm…, Timers: Clock….
+- **Pomodoro tab** (decided 2026-11-27): a **middle click** on the pomodoro segment, or
+  Timers: Open Pomodoro Tab, opens it at the end of the focused group's tabs, or switches
+  to it when it's open (there's one at most). It shows a ring that empties clockwise
+  from the top as the phase runs, the time left in the middle with the phase under it
+  ("Work", "Short break · paused", "Work · not started"), and a dot per work session of
+  the cycle (done ones filled, the current one ringed). Under them: Start / Pause /
+  Resume (filled in the phase color), Skip, Reset and a gear that opens the Pomodoro
+  dialog; lengths are only edited there (decided: not on the tab). Keys while it's
+  focused: Space starts or pauses, S skips, R resets. Work and break use the widget's
+  colors, dimmed while paused or waiting; after an alert the ring flashes until the tab
+  is clicked or a key is pressed (that key does nothing else). The tab's title is
+  "Pomodoro", plus the time left once started; its icon is a small ring and its bar the
+  pomodoro color. Like a terminal tab it drags, pins and splits, and file and editing
+  commands do nothing there. Closing it doesn't stop the pomodoro, and it isn't kept in
+  the workspace.
 - **Clock**: local time; 24-hour (default) or 12-hour, seconds optional.
 - **Pomodoro**: the classic cycle: work, short break, and a long break after every N
   work sessions (defaults 25 / 5 / 15 minutes, every 4). The segment shows the time left,

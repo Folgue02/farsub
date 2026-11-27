@@ -171,6 +171,7 @@ impl App {
                 continue;
             }
             let in_term = self.active_terminal().is_some();
+            let in_pomodoro = self.focus == Focus::Editor && self.buf().is_some_and(|b| b.pomodoro);
             match &mut self.modal {
                 Some(Modal::Servers(_)) => self.servers_char(c),
                 Some(Modal::LspInfo(_)) => self.lsp_info_char(c),
@@ -203,6 +204,7 @@ impl App {
                     }
                 }
                 None if self.focus == Focus::Sidebar && self.sidebar_visible => self.tree_char(c),
+                None if in_pomodoro => self.pomodoro_char(c),
                 None => self.editor_text(c),
             }
         }

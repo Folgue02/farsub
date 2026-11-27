@@ -24,8 +24,8 @@ impl App {
         if needs_buffer(cmd) && self.buf().is_none() {
             return;
         }
-        // A terminal tab has no text: file and editing commands do nothing there.
-        if self.buf().is_some_and(|b| b.term.is_some()) && !works_in_terminal_tab(cmd) {
+        // A terminal or pomodoro tab has no text: file and editing commands do nothing there.
+        if self.buf().is_some_and(|b| b.is_view()) && !works_in_terminal_tab(cmd) {
             return;
         }
         match cmd {
@@ -481,6 +481,7 @@ impl App {
             }
             ShowLicenses => self.show_licenses(),
             Pomodoro => self.open_timer_dialog(TimerKind::Pomodoro),
+            PomodoroTab => self.open_pomodoro_tab(),
             Alarm => self.open_timer_dialog(TimerKind::Alarm),
             ClockSettings => self.open_timer_dialog(TimerKind::Clock),
             PomodoroStartPause => {

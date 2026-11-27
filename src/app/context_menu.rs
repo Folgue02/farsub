@@ -15,7 +15,7 @@ impl App {
         // Items only for some targets are left out elsewhere (not shown greyed out).
         // A terminal tab's menu leaves out what only applies to files.
         let term_tab =
-            kind == menu::ContextKind::Tab && self.buf().is_some_and(|b| b.term.is_some());
+            kind == menu::ContextKind::Tab && self.buf().is_some_and(|b| b.is_view());
         items.retain(|i| {
             i.as_ref()
                 .is_none_or(|i| !(only_when_enabled(i.cmd) || term_tab) || self.enabled(i.cmd))

@@ -12,8 +12,8 @@ impl Gui {
         let y = r.center().y;
         let mut left = String::new();
         let app = &self.app;
-        // A terminal tab has no line, column, syntax or indentation.
-        let text_buf = app.buf().filter(|b| b.term.is_none());
+        // A terminal or pomodoro tab has no line, column, syntax or indentation.
+        let text_buf = app.buf().filter(|b| !b.is_view());
         if let Some(b) = text_buf {
             left = format!("Line {}, Column {}", b.cursor.line + 1, b.cursor.col + 1);
             if b.multi() {

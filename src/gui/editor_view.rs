@@ -173,6 +173,10 @@ impl Gui {
             }
             return None;
         };
+        if self.app.buffers[cur].pomodoro {
+            self.draw_pomodoro_tab(ui, p, r, c, g);
+            return None;
+        }
         if let Some(id) = self.app.buffers[cur].term {
             // A terminal tab: the terminal fills the editor area.
             p.rect_filled(r, 0.0, terminal_bg(c));

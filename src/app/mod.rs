@@ -28,7 +28,7 @@ use crate::project::{self, Last, Project, Recent};
 use crate::tree::Tree;
 use crate::workspace::{BufferState, Workspace};
 
-pub use timers::{FieldKind, TimerDialog, TimerKind};
+pub use timers::{FieldKind, TimerAction, TimerDialog, TimerKind};
 pub use find::{FindField, FindMode, FindOpt, FindPanel, opt_command, opt_name};
 use helpers::*;
 
@@ -699,6 +699,7 @@ impl App {
     /// Expire the status message; returns true if the UI needs a repaint.
     pub fn tick(&mut self) -> bool {
         self.redetect_shebang();
+        self.pomodoro_tab_title();
         self.wakatime_tick(Instant::now());
         if self.timers.tick(crate::timers::now()) {
             return true;

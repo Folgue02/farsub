@@ -12,6 +12,7 @@ impl App {
         let lsp = self.buf().is_some_and(|b| b.lsp_client.is_some());
         let in_panel = self.focus == Focus::Console || self.active_terminal().is_some();
         let term_tab = self.buf().is_some_and(|b| b.term.is_some());
+        let view_tab = self.buf().is_some_and(|b| b.is_view());
         let pinned = self.buf().is_some_and(|b| b.pinned);
         match cmd {
             PinTab => has_buf && !pinned,
@@ -19,7 +20,7 @@ impl App {
             MoveTerminalToEditor => self.terminal_shown().is_some(),
             MoveTerminalToPanel => term_tab,
             CloseTerminal => self.active_terminal().is_some() || self.terminal_shown().is_some(),
-            c if term_tab && !works_in_terminal_tab(c) => false,
+            c if view_tab && !works_in_terminal_tab(c) => false,
             // Text commands edit the focused input (find, palette, console line…).
             c if crate::lineedit::accepts(c) && self.has_input() => true,
             Copy | Paste | SelectAll if in_panel => true,

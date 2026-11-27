@@ -127,6 +127,7 @@ pub fn default_label(cmd: Command) -> String {
         ShowLicenses => Some("Licenses and Attribution"),
         Pomodoro => Some("Pomodoro…"),
         PomodoroStartPause => Some("Start / Pause Pomodoro"),
+        PomodoroTab => Some("Open Pomodoro Tab"),
         Alarm => Some("Alarm…"),
         ClockSettings => Some("Clock…"),
         SelectTheme => Some("Color Theme…"),

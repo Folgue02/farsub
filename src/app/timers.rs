@@ -385,3 +385,71 @@ impl App {
         }
     }
 }
+
+impl App {
+    // ================================================================ pomodoro tab
+
+    /// Timers: Open Pomodoro Tab (or a middle click on the widget): show the pomodoro
+    /// tab, opening it at the end of the focused group's tabs if there's none.
+    pub fn open_pomodoro_tab(&mut self) {
+        self.completion = None;
+        self.hover = None;
+        self.focus = Focus::Editor;
+        if let Some(i) = self.buffers.iter().position(|b| b.pomodoro) {
+            self.set_cur(i);
+            return;
+        }
+        let bid = self.next_buf_id;
+        self.next_buf_id += 1;
+        let mut b = Buffer::from_text(bid, None, "", HlCache::new(String::new()));
+        b.read_only = true;
+        b.pomodoro = true;
+        let i = self.push_buffer(b);
+        self.set_cur(i);
+        self.pomodoro_tab_title();
+    }
+
+    /// The pomodoro tab's title: "Pomodoro", with the time left once started.
+    pub(super) fn pomodoro_tab_title(&mut self) {
+        let Some(i) = self.buffers.iter().position(|b| b.pomodoro) else {
+            return;
+        };
+        let title = match self.timers.pomodoro.remaining(now()) {
+            Some(left) => format!("Pomodoro {}", crate::timers::countdown(left)),
+            None => "Pomodoro".to_string(),
+        };
+        if self.buffers[i].title.as_deref() != Some(&title) {
+            self.buffers[i].title = Some(title);
+        }
+    }
+
+    /// A pomodoro tab button: start / pause, skip or reset (each stops the flashing).
+    pub fn pomodoro_do(&mut self, a: TimerAction) {
+        let n = now();
+        let t = &mut self.timers;
+        match a {
+            TimerAction::StartPause => t.pomodoro.toggle(n),
+            TimerAction::Skip => t.pomodoro.skip(n),
+            TimerAction::Reset => t.pomodoro.reset(),
+            _ => return,
+        }
+        t.flash.0 = false;
+        t.changed();
+        self.pomodoro_tab_title();
+    }
+
+    /// Keys in the pomodoro tab: Space starts or pauses, S skips, R resets. Any key
+    /// first stops the flashing after a phase ends.
+    pub(super) fn pomodoro_char(&mut self, c: char) {
+        if self.timers.flash.0 {
+            self.timers.flash.0 = false;
+            return;
+        }
+        match c.to_ascii_lowercase() {
+            ' ' => self.pomodoro_do(TimerAction::StartPause),
+            's' => self.pomodoro_do(TimerAction::Skip),
+            'r' => self.pomodoro_do(TimerAction::Reset),
+            _ => {}
+        }
+    }
+}

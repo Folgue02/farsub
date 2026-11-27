@@ -147,8 +147,8 @@ impl App {
 
     pub fn capture_workspace(&self) -> Workspace {
         let hot = self.config.editor.hot_exit;
-        // Terminal tabs aren't kept (a shell can't be brought back).
-        let kept = |b: &&Buffer| b.term.is_none() && (b.path.is_some() || (hot && b.modified));
+        // Terminal tabs aren't kept (a shell can't be brought back), nor the pomodoro tab.
+        let kept = |b: &&Buffer| !b.is_view() && (b.path.is_some() || (hot && b.modified));
         let buffers = self
             .buffers
             .iter()

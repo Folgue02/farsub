@@ -106,6 +106,7 @@ impl Gui {
             Color32::from_rgb(r, g, b)
         };
         let tbg = terminal_bg(c);
+        let pomo_col = self.app.syn.editor_color("pomodoro").unwrap_or(c.accent);
         for (k, &i) in tabs.iter().enumerate() {
             let b = &self.app.buffers[i];
             let w = widths[k];
@@ -130,6 +131,7 @@ impl Gui {
                 let bar = match (focused_group, term.is_some()) {
                     (false, _) => c.border,
                     (true, true) => green,
+                    (true, false) if b.pomodoro => pomo_col,
                     (true, false) => c.accent,
                 };
                 clip.rect_filled(Rect::from_min_size(tr.min, Vec2::new(w, 2.0)), 0.0, bar);
@@ -154,6 +156,11 @@ impl Gui {
                 Some(code) => {
                     let col = if code.is_some() { c.err } else { green };
                     draw_terminal_icon(&clip, icon_at, mix(bg, col, alpha));
+                }
+                None if b.pomodoro => {
+                    // A small ring, like the tab's own.
+                    let col = mix(bg, pomo_col, alpha);
+                    super::timers::draw_ring(&clip, icon_at, 5.5, 1.8, mix(bg, c.fg, 0.25), 0.7, col);
                 }
                 None => draw_icon(
                     &clip,
