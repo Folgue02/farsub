@@ -33,7 +33,7 @@ the command, `.farsub-project` / `.farsub-workspace` files, config and data fold
 - [Sidebar](spec/sidebar.md)
 - [Projects and workspaces](spec/projects.md): project files, workspaces, hot exit
 - [Language servers](spec/language-servers.md): server files, the installer and manager,
-  LSP Info
+  LSP Info, signature help
 - [Text input boxes](spec/inputs.md): every one-line input edits like the editor
 - [Menus and keys](spec/menus-and-keys.md): menu bars, platform key defaults, the keymap
 - [Clock, pomodoro and alarm](spec/timers.md): the tab-strip widgets, their dialogs,

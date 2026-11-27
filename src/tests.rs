@@ -629,6 +629,87 @@ fn lakescript_lsp_through_the_gui() {
     h.state_mut().app.lsp.shutdown();
 }
 
+#[test]
+fn lakescript_signature_help_through_the_gui() {
+    if std::process::Command::new("lks-lsp").stdin(std::process::Stdio::null()).spawn().map(|mut c| c.kill()).is_err() {
+        eprintln!("lks-lsp not found; skipping");
+        return;
+    }
+    let src = "/// Adds two numbers.\n/// $a: the first one\n/// $b: the second one\nnumber add(number $a, number $b) = $a + $b;\n\n";
+    let d = project("lks-sig", &[("main.lks", src)]);
+    let path = d.join("main.lks");
+    let mut h = harness(&d);
+    h.state_mut().app.open_file(&path, true);
+    assert!(
+        wait(&mut h, 20, |g| g.app.lsp.clients.values().any(|c| c.ready)),
+        "server ready"
+    );
+    if !h.state().app.lsp.clients.values().any(|c| c.has_cap("signatureHelpProvider")) {
+        eprintln!("this lks-lsp has no signature help; skipping");
+        h.state_mut().app.lsp.shutdown();
+        return;
+    }
+    let active = |g: &Gui| {
+        g.app.signature.as_ref().map(|s| {
+            let chars: Vec<char> = s.label.chars().collect();
+            s.active.map(|(a, z)| chars[a..z].iter().collect::<String>())
+        })
+    };
+
+    // `(` (a trigger character) shows the signature, the first parameter active.
+    h.state_mut().app.buf_mut().unwrap().goto(crate::editor::Pos::new(4, 0));
+    typ(&mut h, "outln(add(");
+    assert!(
+        wait(&mut h, 10, |g| active(g).flatten().is_some_and(|p| p.contains("$a"))),
+        "signature help after `(`: {:?}",
+        h.state().app.signature.as_ref().map(|s| (&s.label, s.active))
+    );
+    let sig = h.state().app.signature.as_ref().unwrap();
+    assert!(sig.label.contains("add"), "{}", sig.label);
+    assert!(sig.doc.iter().any(|l| l.contains("the first one")), "{:?}", sig.doc);
+    shot(&mut h, "signature_help");
+
+    // `,` moves on to the second parameter.
+    typ(&mut h, "1, ");
+    assert!(
+        wait(&mut h, 10, |g| active(g).flatten().is_some_and(|p| p.contains("$b"))),
+        "second parameter: {:?}",
+        h.state().app.signature.as_ref().map(|s| (&s.label, s.active))
+    );
+
+    // Moving back into the first argument asks again.
+    press(&mut h, Modifiers::NONE, Key::ArrowLeft);
+    press(&mut h, Modifiers::NONE, Key::ArrowLeft);
+    press(&mut h, Modifiers::NONE, Key::ArrowLeft);
+    assert!(
+        wait(&mut h, 10, |g| active(g).flatten().is_some_and(|p| p.contains("$a"))),
+        "back on the first parameter"
+    );
+
+    // `)` closes it (typing over the one the editor closed the call with).
+    h.state_mut().app.buf_mut().unwrap().goto(crate::editor::Pos::new(4, 13));
+    typ(&mut h, "2)");
+    assert_eq!(h.state().app.buf().unwrap().lines[4], "outln(add(1, 2))");
+    assert!(h.state().app.signature.is_none(), "closed by `)`");
+
+    // Ctrl+Shift+Space shows it on demand inside a call; Esc closes it.
+    h.state_mut().app.buf_mut().unwrap().goto(crate::editor::Pos::new(4, 14));
+    press(&mut h, Modifiers::CTRL | Modifiers::SHIFT, Key::Space);
+    assert!(
+        wait(&mut h, 10, |g| active(g).flatten().is_some_and(|p| p.contains("$b"))),
+        "on demand"
+    );
+    press(&mut h, Modifiers::NONE, Key::Escape);
+    assert!(h.state().app.signature.is_none(), "closed by Esc");
+
+    // Leaving the call closes it.
+    press(&mut h, Modifiers::CTRL | Modifiers::SHIFT, Key::Space);
+    assert!(wait(&mut h, 10, |g| g.app.signature.is_some()));
+    press(&mut h, Modifiers::NONE, Key::ArrowRight);
+    assert!(h.state().app.signature.is_none(), "closed when the caret leaves the call");
+    h.state_mut().app.lsp.shutdown();
+}
+
 fn click(h: &mut Harness<'static, Gui>, pos: egui::Pos2) {
     h.event(Event::PointerMoved(pos));
     for pressed in [true, false] {

@@ -27,6 +27,9 @@ pub enum Pending {
     /// `save`: the file is saved once the edits are in (format on save).
     Format { buf: usize, save: bool },
     CodeActions { buf: usize },
+    /// `open`: the call's `(` when asked (see `App::call_open`); `manual`: from the command;
+    /// `update`: asked again because the caret moved (dropped if the popup closed since).
+    SignatureHelp { buf: usize, pos: Pos, open: Option<Pos>, manual: bool, update: bool },
     ResolveAction { buf: usize },
     Other,
 }
@@ -50,6 +53,9 @@ pub struct Client {
     /// textDocumentSync kind: 1 = full, 2 = incremental.
     pub sync_kind: u8,
     pub triggers: Vec<String>,
+    /// Signature help's trigger characters and, while it's shown, its retrigger ones.
+    pub sig_triggers: Vec<String>,
+    pub sig_retriggers: Vec<String>,
     /// Full path of the executable, process id, start time, recent stderr lines.
     pub path: PathBuf,
     pub pid: u32,
@@ -200,6 +206,8 @@ impl Client {
             progress: None,
             sync_kind: 1,
             triggers: vec![],
+            sig_triggers: vec![],
+            sig_retriggers: vec![],
             settings,
             path: cmd.to_path_buf(),
             pid,
@@ -258,6 +266,8 @@ impl Client {
             })
             .unwrap_or(1) as u8;
         self.triggers = self.trigger_chars();
+        self.sig_triggers = self.strings("/signatureHelpProvider/triggerCharacters");
+        self.sig_retriggers = self.strings("/signatureHelpProvider/retriggerCharacters");
         self.raw_send(
             json!({"jsonrpc":"2.0","method":"initialized","params":{}}),
             true,
@@ -290,8 +300,13 @@ impl Client {
     }
 
     pub fn trigger_chars(&self) -> Vec<String> {
+        self.strings("/completionProvider/triggerCharacters")
+    }
+
+    /// A list of strings in the server's capabilities.
+    fn strings(&self, pointer: &str) -> Vec<String> {
         self.caps
-            .pointer("/completionProvider/triggerCharacters")
+            .pointer(pointer)
             .and_then(|v| v.as_array())
             .map(|a| {
                 a.iter()
@@ -366,6 +381,14 @@ fn initialize_params(root: &Path) -> Value {
                     "contextSupport": true
                 },
                 "hover": {"contentFormat": ["plaintext", "markdown"]},
+                "signatureHelp": {
+                    "signatureInformation": {
+                        "documentationFormat": ["plaintext", "markdown"],
+                        "parameterInformation": {"labelOffsetSupport": true},
+                        "activeParameterSupport": true
+                    },
+                    "contextSupport": true
+                },
                 "definition": {"linkSupport": true},
                 "references": {},
                 "documentSymbol": {"hierarchicalDocumentSymbolSupport": true},

@@ -605,8 +605,15 @@ impl Gui {
         }
 
         let over = ctx.layer_painter(LayerId::new(Order::Foreground, Id::unique("overlay")));
+        self.app.signature_sync();
         if let Some(p) = cursor_px {
-            self.draw_completion(ui, &over, editor, p, &c);
+            // The signature goes above the caret; without room there it goes below, and
+            // the completion list under it.
+            let sig = (self.app.hover.is_none())
+                .then(|| self.draw_signature(ui, &over, editor, p, &c))
+                .flatten();
+            let below = sig.filter(|r| r.top() > p.y).map_or(0.0, |r| r.height() + 2.0);
+            self.draw_completion(ui, &over, editor, p + Vec2::new(0.0, below), &c);
         }
         self.hover_rect = None;
         if let Some(p) = self.hover_anchor_px.or(cursor_px) {

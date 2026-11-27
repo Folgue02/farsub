@@ -348,7 +348,8 @@ pick an item, Enter/Tab accept it; otherwise Enter and Tab work as usual. Items 
 icon (function, method, variable, field, class, …).
 
 Features: hover (rest the mouse on a symbol for half a second, or Cmd+I at the cursor; diagnostics under
-the pointer show on top), F12 definition, Shift+F12
+the pointer show on top), signature help (typing `(` or `,` in a call shows its parameters,
+the current one highlighted; Ctrl+Shift+Space on demand), F12 definition, Shift+F12
 references, F2 rename, Alt+Shift+F format, F8 / Shift+F8 diagnostics. Edits sync
 incrementally when the server supports it. `FARSUB_LSP_LOG=/tmp/lsp.log` traces traffic.
 

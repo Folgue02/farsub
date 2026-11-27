@@ -360,7 +360,9 @@ impl App {
                     }
                     if !matches!(
                         pending,
-                        Pending::Completion { .. } | Pending::WorkspaceSymbols
+                        Pending::Completion { .. }
+                            | Pending::WorkspaceSymbols
+                            | Pending::SignatureHelp { manual: false, .. }
                     ) {
                         self.msg(format!("LSP: {m}"));
                     }
@@ -906,6 +908,17 @@ impl App {
             Pending::ResolveAction { buf } => {
                 if result.is_object() {
                     self.apply_code_action(cid, buf, result, false);
+                }
+            }
+            Pending::SignatureHelp {
+                buf,
+                pos,
+                open,
+                manual,
+                update,
+            } => {
+                if !update || self.signature.is_some() {
+                    self.on_signature_help(buf, pos, open, manual, result);
                 }
             }
             Pending::Other => {}

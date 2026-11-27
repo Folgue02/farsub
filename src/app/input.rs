@@ -43,6 +43,15 @@ impl App {
             self.hover = None;
             return true;
         }
+        // Esc closes the completion list first (in the editor's keys), then this popup.
+        if self.signature.is_some()
+            && self.completion.is_none()
+            && self.focus == Focus::Editor
+            && k.code == KeyCode::Esc
+        {
+            self.signature = None;
+            return true;
+        }
         if self.active_terminal().is_some() {
             return self.terminal_key(k);
         }

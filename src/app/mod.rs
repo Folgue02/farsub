@@ -54,6 +54,7 @@ mod servers;
 mod session;
 mod settings;
 mod sidebar;
+mod signature;
 
 pub enum AppEvent {
     Lsp(usize, Value),
@@ -381,6 +382,22 @@ pub struct Hover {
     pub anchor: Option<Pos>,
 }
 
+/// The signature help popup: the call the caret is in and the signature being called.
+pub struct SignatureHelp {
+    pub buf_id: usize,
+    /// The call's `(` (`None` when shown on demand outside parentheses).
+    pub open: Option<Pos>,
+    /// Where it was last asked for; the caret moving inside the call asks again.
+    pub at: Pos,
+    pub label: String,
+    /// The active parameter in `label`, as a char range.
+    pub active: Option<(usize, usize)>,
+    /// "2/3" when the server offers several signatures.
+    pub count: Option<String>,
+    /// The parameter's documentation, then the signature's.
+    pub doc: Vec<String>,
+}
+
 /// Mouse-hover tracking: the word under the pointer and since when it's been there.
 struct HoverTrack {
     buf: usize,
@@ -436,6 +453,7 @@ pub struct App {
     pub modal: Option<Modal>,
     pub completion: Option<Completion>,
     pub hover: Option<Hover>,
+    pub signature: Option<SignatureHelp>,
     pub status: Option<(String, Instant)>,
     pub lsp: Manager,
     lsp_warned: HashSet<String>,
@@ -575,6 +593,7 @@ impl App {
             modal: None,
             completion: None,
             hover: None,
+            signature: None,
             status: None,
             lsp: Manager::new(tx.clone()),
             lsp_warned: HashSet::new(),

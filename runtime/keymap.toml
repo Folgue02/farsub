@@ -320,6 +320,10 @@ keys = "Cmd+I"
 command = "hover"
 context = "editor"
 [[keys]]
+keys = "Ctrl+Shift+Space"
+command = "signature_help"
+context = "editor"
+[[keys]]
 keys = "F12"
 command = "goto_definition"
 context = "editor"

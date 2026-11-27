@@ -140,6 +140,7 @@ pub fn default_label(cmd: Command) -> String {
         RevealInFileManager => Some("Open Containing Folder"),
         CloseBuffer => Some("Close"),
         Hover => Some("Show Hover Info"),
+        SignatureHelp => Some("Show Parameter Hints"),
         Format => Some("Format Document"),
         CodeActions => Some("Code Actions…"),
         Rename => Some("Rename Symbol…"),

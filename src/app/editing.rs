@@ -75,6 +75,10 @@ impl App {
                 self.comp_refilter();
             }
         }
+        if let Some(ch) = typed {
+            self.signature_typed(ch);
+        }
+        self.signature_sync();
         let Some(b) = self.buf() else { return };
         if let Some(ch) = typed {
             let trig = b
@@ -309,6 +313,7 @@ impl App {
             }
             Completion => return self.request_completion(),
             CodeActions => return self.request_code_actions(),
+            SignatureHelp => return self.show_signature_help(),
             Hover => {
                 let pos = self.buffers[self.cur].cursor;
                 let id = self.buffers[self.cur].id;

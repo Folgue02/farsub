@@ -81,6 +81,20 @@
   without code actions shows just those. "No code actions here" when there's nothing at
   all. A diagnostic often sits on the token after the mistake (clangd puts a missing `;`
   on the next line), so the cursor goes on the squiggle.
+- **Signature help** (decided 2026-11-24), for any server with `signatureHelpProvider`:
+  typing one of its trigger characters (usually `(` and `,`) shows the signature of the
+  call the caret is in, in a small popup above the caret (below it when there's no room,
+  with the completion list under it). The active parameter is underlined in the accent
+  color; under the signature come that parameter's documentation, then the function's.
+  "2/3" on the right when the server offers several signatures (the active one is shown;
+  there's no cycling). The call is the innermost `(` before the caret that isn't closed
+  (looking up to 50 lines back), so the popup closes on the `)` that closes it, when the
+  caret leaves it (clicks, arrows, another file, a dialog) and on Esc (after the
+  completion list, if that's open). Moving or typing inside the call asks the server
+  again, so the active parameter follows the caret. Show Parameter Hints (Tools menu,
+  "LSP: Show Parameter Hints" in the palette, Ctrl+Shift+Space like VS Code) asks for it
+  at the caret on demand ("No signature help here" when there's none); shown outside
+  parentheses, it closes as soon as the caret moves. A server's retrigger characters ask again only while the popup is open.
 - **Format Document** (LSP › Format Document, also in the right-click menu) applies the
   server's formatting as one undo step.
 - **Format on save** (`format_on_save`, default off): Cmd+S first asks

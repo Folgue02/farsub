@@ -246,6 +246,7 @@ pub(super) fn works_in_terminal_tab(cmd: Command) -> bool {
                 | ConvertToUtf8
                 | Completion
                 | Hover
+                | SignatureHelp
                 | GotoDefinition
                 | FindReferences
                 | Rename
