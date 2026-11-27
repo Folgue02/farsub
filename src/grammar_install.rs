@@ -561,6 +561,66 @@ mod tests {
         }
     }
 
+    /// With tree-sitter, Svelte and Vue color the JavaScript in `<script>` and `{…}` and the
+    /// CSS in `<style>`, and Dockerfiles and Nix their shell commands, with those languages'
+    /// grammars (their injections.scm).
+    #[test]
+    fn embedded_code_in_installed_grammars_is_colored() {
+        let c = crate::config::Config::builtin();
+        let data = std::env::temp_dir().join(format!("farsub-inj-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&data);
+        let mut names = vec![];
+        for r in c.grammars.iter().filter(|r| ["svelte", "vue", "dockerfile", "nix"].contains(&r.name.as_str())) {
+            let (Some(krate), Some(ver)) = (&r.krate, &r.version) else { continue };
+            let Some(src) = any_source(krate, ver) else {
+                eprintln!("{krate} {ver}: source not on this machine; skipping");
+                continue;
+            };
+            let local = GrammarRecipe { source: Some(src.display().to_string()), krate: None, version: None, ..r.clone() };
+            run_install(&data, &local, &|_| {}).unwrap();
+            names.push(r.name.clone());
+        }
+        let mut syn = crate::highlight::Syntax::load("Monokai Extended");
+        syn.set_languages(&c.languages);
+        syn.add_installed(&data);
+        let st = |n: &str| syn.theme.style_for(n);
+        for name in names {
+            // Shell in a Dockerfile's RUN and in a Nix build phase.
+            let shell = match name.as_str() {
+                "dockerfile" => Some("FROM alpine\nRUN if true; then echo hi; fi\n"),
+                "nix" => Some("{\n  buildPhase = ''\n    if true; then echo hi; fi\n  '';\n}\n"),
+                _ => None,
+            };
+            if let Some(src) = shell {
+                let text: Vec<String> = src.split('\n').map(String::from).collect();
+                let ln = text.iter().position(|l| l.contains("if true")).unwrap();
+                let mut hl = crate::highlight::HlCache::new(name.clone());
+                hl.reset(name.clone(), Some(name.clone()));
+                let far = std::time::Instant::now() + std::time::Duration::from_secs(5);
+                assert!(hl.ensure(&syn, &text, 0, text.len(), far));
+                let col = text[ln].find("then").unwrap();
+                let got = hl.line(ln).and_then(|l| l.iter().find(|sp| sp.0 <= col && col < sp.1).map(|sp| sp.2));
+                assert_eq!(got, st("keyword"), "{name}: shell {:?}", hl.line(ln));
+                continue;
+            }
+            let expr = if name == "vue" { "{{ n + 1 }}" } else { "{n + 1}" };
+            let src = format!("<template><p>{expr}</p></template>\n<script>let n = 1;</script>\n<style>p {{ margin: 2px; }}</style>\n");
+            let text: Vec<String> = src.split('\n').map(String::from).collect();
+            let mut hl = crate::highlight::HlCache::new(name.clone());
+            hl.reset(name.clone(), Some(name.clone()));
+            let far = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            assert!(hl.ensure(&syn, &text, 0, text.len(), far));
+            let at = |ln: usize, w: &str| {
+                let col = text[ln].find(w).unwrap();
+                hl.line(ln).and_then(|l| l.iter().find(|sp| sp.0 <= col && col < sp.1).map(|sp| sp.2))
+            };
+            assert_eq!(at(1, "let"), st("keyword"), "{name}: script");
+            assert_eq!(at(2, "2px"), st("number"), "{name}: style");
+            assert_eq!(at(0, "1"), st("number"), "{name}: expression");
+        }
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
     /// A crate's source in `FARSUB_GRAMMAR_SOURCES` (a folder of unpacked `<crate>-<version>`
     /// folders) or the cargo registry.
     fn any_source(krate: &str, version: &str) -> Option<PathBuf> {
@@ -604,6 +664,12 @@ mod tests {
             let lang = load(&lib, &local.symbol()).unwrap();
             if let Err(e) = tree_sitter::Query::new(&lang, &crate::highlight::prepare_query(query)) {
                 panic!("{}: bundled highlights.scm: {e}", r.name);
+            }
+            let inj = format!("queries/{}/injections.scm", r.name);
+            if let Some((_, q)) = crate::config::RUNTIME_FILES.iter().find(|(p, _)| *p == inj)
+                && let Err(e) = tree_sitter::Query::new(&lang, &crate::highlight::prepare_query(q))
+            {
+                panic!("{}: bundled injections.scm: {e}", r.name);
             }
             let _ = std::fs::remove_dir_all(&data);
         }

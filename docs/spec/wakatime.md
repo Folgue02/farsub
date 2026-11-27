@@ -40,7 +40,7 @@ WakaTime's API itself.
   server rejected the key) shows a notice. Offline or backing-off codes (102, 112) are
   only logged at debug level: wakatime-cli queues those heartbeats and sends them later.
   Any other failure is logged as a warning.
-- Arguments: `--entity <absolute path>`, `--plugin "FarSub/<version> farsub-wakatime/<version>"` (WakaTime shows the editor as FarSub),
+- Arguments: `--entity <absolute path>`, `--plugin "FarSub/<version> farsub-wakatime/<version>"` (WakaTime shows the editor as FarSub; an account that already recorded "Farsub" from earlier versions keeps showing that spelling, most likely because the dashboard groups editor names regardless of case; FarSub already sends "FarSub", so there is nothing to change on its side, 2026-11-27),
   `--lineno`, `--cursorpos` (1-based column), `--lines-in-file`, `--write` on save, and
   `--is-unsaved-entity` for a new file that isn't on disk yet.
 - **Language:** the file's current language in FarSub is reported (a language picked in

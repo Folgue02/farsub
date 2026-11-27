@@ -6,6 +6,11 @@
 //! frames. Only the visible lines are highlighted, by running the grammar's highlight query
 //! over that byte range.
 //!
+//! Code written in another language inside a file (CSS in `<style>`, shell in a Makefile
+//! recipe) is parsed with that language's grammar and colored over the outer file's
+//! colors. A grammar's `queries/<grammar>/injections.scm` says which nodes hold which
+//! language (see `injection_layers`).
+//!
 //! Everything visual is data: grammars' queries in `queries/<grammar>/highlights.scm` and
 //! themes in `themes/*.toml` (built-ins in runtime/, overridable from packages and the
 //! config folder).
@@ -162,9 +167,37 @@ pub struct Grammar {
     pub language: Language,
     query_src: String,
     query: OnceLock<Result<Arc<Query>, String>>,
+    /// Which nodes hold code in another language (`injections.scm`; may be empty).
+    injections_src: String,
+    injections: OnceLock<Result<Option<Arc<Query>>, String>>,
 }
 
 impl Grammar {
+    fn new(name: &str, language: Language, query_src: String, injections_src: String) -> Self {
+        Grammar {
+            name: name.to_string(),
+            language,
+            query_src,
+            query: OnceLock::new(),
+            injections_src,
+            injections: OnceLock::new(),
+        }
+    }
+
+    /// The injections query, if the grammar has one.
+    fn injections(&self) -> Result<Option<Arc<Query>>, String> {
+        self.injections
+            .get_or_init(|| {
+                if self.injections_src.trim().is_empty() {
+                    return Ok(None);
+                }
+                Query::new(&self.language, &prepare_query(&self.injections_src))
+                    .map(|q| Some(Arc::new(q)))
+                    .map_err(|e| format!("{}: injections.scm: {e}", self.name))
+            })
+            .clone()
+    }
+
     fn query(&self) -> Result<Arc<Query>, String> {
         self.query
             .get_or_init(|| {
@@ -181,6 +214,8 @@ pub struct Syntax {
     grammars: HashMap<String, Arc<Grammar>>,
     /// Bundled highlight queries for grammars that aren't compiled in (installed ones).
     spare_queries: HashMap<String, String>,
+    /// Bundled injection queries, by grammar.
+    injection_queries: HashMap<String, String>,
     themes: Vec<Theme>,
     pub theme: Theme,
     /// Bumped on every theme change (cached highlighting must be redone).
@@ -199,6 +234,7 @@ impl Syntax {
     /// The built-in grammars, queries and themes (runtime/).
     pub fn load(theme: &str) -> Self {
         let mut queries: HashMap<String, String> = HashMap::new();
+        let mut injection_queries: HashMap<String, String> = HashMap::new();
         let mut themes = vec![];
         let mut errors = vec![];
         let mut scopes = crate::fallback::ScopeMap::default();
@@ -211,6 +247,10 @@ impl Syntax {
                 && let Some(g) = rest.strip_suffix("/highlights.scm")
             {
                 queries.insert(g.to_string(), text.to_string());
+            } else if let Some(rest) = path.strip_prefix("queries/")
+                && let Some(g) = rest.strip_suffix("/injections.scm")
+            {
+                injection_queries.insert(g.to_string(), text.to_string());
             } else if let Some(file) = path.strip_prefix("themes/") {
                 match Theme::parse(text, file.trim_end_matches(".toml")) {
                     Ok(t) => themes.push(t),
@@ -221,18 +261,15 @@ impl Syntax {
         let grammars = crate::grammars::builtin()
             .into_iter()
             .map(|(name, language)| {
-                let g = Grammar {
-                    name: name.to_string(),
-                    language,
-                    query_src: queries.remove(name).unwrap_or_default(),
-                    query: OnceLock::new(),
-                };
+                let inj = injection_queries.get(name).cloned().unwrap_or_default();
+                let g = Grammar::new(name, language, queries.remove(name).unwrap_or_default(), inj);
                 (name.to_string(), Arc::new(g))
             })
             .collect();
         let mut s = Syntax {
             grammars,
             spare_queries: queries,
+            injection_queries,
             themes,
             theme: Theme::default(),
             theme_gen: 0,
@@ -260,12 +297,8 @@ impl Syntax {
                         .cloned()
                         .or_else(|| installed_query(data, &r.name))
                         .unwrap_or_default();
-                    let g = Grammar {
-                        name: r.name.clone(),
-                        language,
-                        query_src,
-                        query: OnceLock::new(),
-                    };
+                    let inj = self.injection_queries.get(&r.name).cloned().unwrap_or_default();
+                    let g = Grammar::new(&r.name, language, query_src, inj);
                     self.grammars.insert(r.name.clone(), Arc::new(g));
                 }
                 Err(e) => self.errors.push(format!("grammar {}: {e}", r.name)),
@@ -273,9 +306,9 @@ impl Syntax {
         }
     }
 
-    /// Add themes (`themes/*.toml`), highlight-query overrides
-    /// (`queries/<grammar>/highlights.scm`) and fallback scope rules (`scopes.toml`) from a
-    /// package or the config folder.
+    /// Add themes (`themes/*.toml`), query overrides (`queries/<grammar>/highlights.scm`
+    /// and `injections.scm`) and fallback scope rules (`scopes.toml`) from a package or the
+    /// config folder.
     pub fn add_dir(&mut self, dir: &Path) {
         let sc = dir.join("scopes.toml");
         if let Ok(text) = std::fs::read_to_string(&sc)
@@ -307,22 +340,30 @@ impl Syntax {
             for e in rd.flatten() {
                 let name = e.file_name().to_string_lossy().into_owned();
                 let q = e.path().join("highlights.scm");
+                let iq = e.path().join("injections.scm");
                 let Some(g) = self.grammars.get(&name) else {
                     continue;
                 };
-                if let Ok(src) = std::fs::read_to_string(&q) {
-                    let ng = Grammar {
-                        name: name.clone(),
-                        language: g.language.clone(),
-                        query_src: src,
-                        query: OnceLock::new(),
-                    };
-                    if let Err(err) = ng.query() {
-                        self.errors.push(format!("{}: {err}", q.display()));
-                        continue;
-                    }
-                    self.grammars.insert(name, Arc::new(ng));
+                let src = std::fs::read_to_string(&q).ok();
+                let inj = std::fs::read_to_string(&iq).ok();
+                if src.is_none() && inj.is_none() {
+                    continue;
                 }
+                let ng = Grammar::new(
+                    &name,
+                    g.language.clone(),
+                    src.unwrap_or_else(|| g.query_src.clone()),
+                    inj.unwrap_or_else(|| g.injections_src.clone()),
+                );
+                if let Err(err) = ng.query() {
+                    self.errors.push(format!("{}: {err}", q.display()));
+                    continue;
+                }
+                if let Err(err) = ng.injections() {
+                    self.errors.push(format!("{}: {err}", iq.display()));
+                    continue;
+                }
+                self.grammars.insert(name, Arc::new(ng));
             }
         }
     }
@@ -374,6 +415,34 @@ impl Syntax {
 
     pub fn grammar(&self, name: &str) -> Option<Arc<Grammar>> {
         self.grammars.get(name).cloned()
+    }
+
+    /// The grammar for a language named inside a file (a fence's ```` ```js ````, a
+    /// heredoc's `SQL`, a `/* bash */` comment): a grammar's name, a language's name or
+    /// one of its file extensions, in any case.
+    fn injected_grammar(&self, name: &str) -> Option<Arc<Grammar>> {
+        let name = name
+            .trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '+' && c != '#')
+            .to_ascii_lowercase();
+        let name = match name.as_str() {
+            "" => return None,
+            "sh" | "shell" | "zsh" | "console" => "bash",
+            "js" | "jsx" | "mjs" | "cjs" => "javascript",
+            "ts" | "mts" | "cts" => "typescript",
+            "c++" => "cpp",
+            "yml" => "yaml",
+            "svg" => "xml",
+            n => n,
+        };
+        if let Some(g) = self.grammars.get(name) {
+            return Some(g.clone());
+        }
+        let lang = self.languages.get(name).or_else(|| {
+            self.languages
+                .values()
+                .find(|l| l.extensions.iter().any(|e| e.eq_ignore_ascii_case(name)))
+        })?;
+        self.grammars.get(lang.grammar_name()).cloned()
     }
 
     pub fn bg(&self) -> Color32 {
@@ -442,6 +511,8 @@ pub struct HlCache {
     spans: Vec<Vec<Span>>,
     /// (tree generation, theme generation, from, to) the spans were made for.
     made_for: Option<(u64, u64, usize, usize)>,
+    /// Parsed embedded code, kept while scrolling (dropped when the text changes).
+    injected: Injected,
     /// Regex highlighting, used while there's no usable tree-sitter grammar.
     fallback: Option<crate::fallback::Fallback>,
     /// The fallback grammar was looked up (it may not exist).
@@ -464,6 +535,7 @@ impl HlCache {
             first: 0,
             spans: vec![],
             made_for: None,
+            injected: Injected::default(),
             fallback: None,
             fallback_tried: false,
             using_fallback: false,
@@ -596,13 +668,7 @@ impl HlCache {
                 }
                 self.edits.clear();
             }
-            let mut input = |_byte: usize, p: Point| -> &[u8] {
-                match text.get(p.row) {
-                    Some(line) if p.column < line.len() => &line.as_bytes()[p.column..],
-                    Some(_) if p.row + 1 < text.len() => b"\n",
-                    _ => &[],
-                }
-            };
+            let mut input = |_byte: usize, p: Point| read_at(text, p);
             let mut stop = |_: &tree_sitter::ParseState| {
                 if std::time::Instant::now() > deadline {
                     ControlFlow::Break(())
@@ -631,7 +697,16 @@ impl HlCache {
         let Some(tree) = &self.tree else {
             return done;
         };
-        self.spans = highlight_lines(tree, &query, &syn.theme, text, from, to);
+        if self.injected.tree_gen != self.tree_gen {
+            self.injected = Injected {
+                tree_gen: self.tree_gen,
+                ..Injected::default()
+            };
+        }
+        let (start, end) = byte_range(text, from, to);
+        let mut layers = vec![(query, tree.clone())];
+        injection_layers(syn, text, &g, tree, start..end, &mut self.injected, 0, &mut layers);
+        self.spans = highlight_lines(&layers, &syn.theme, text, from, to);
         self.first = from;
         self.made_for = Some(key);
         done
@@ -801,13 +876,202 @@ fn lua_to_regex(p: &str) -> String {
     out
 }
 
-/// Run the highlight query over lines `from..to` and turn captures into per-line spans.
-/// Inner nodes win over the nodes containing them; for the same node, the latest pattern
-/// in the query wins, as in tree-sitter's own highlighter: a query lists the general rule
-/// (`(identifier) @variable`) first and the more specific ones after it.
-fn highlight_lines(
+/// Byte offsets of the start of line `from` and of line `to` (lines end in one `\n`).
+fn byte_range(text: &[String], from: usize, to: usize) -> (usize, usize) {
+    let start: usize = text[..from.min(text.len())].iter().map(|l| l.len() + 1).sum();
+    let end = start + text[from.min(text.len())..to.min(text.len())].iter().map(|l| l.len() + 1).sum::<usize>();
+    (start, end)
+}
+
+/// The parser's view of the text: what follows point `p`.
+fn read_at(text: &[String], p: Point) -> &[u8] {
+    match text.get(p.row) {
+        Some(line) if p.column < line.len() => &line.as_bytes()[p.column..],
+        Some(_) if p.row + 1 < text.len() => b"\n",
+        _ => &[],
+    }
+}
+
+/// A piece of embedded code: its grammar and byte ranges.
+type InjectionKey = (String, Vec<(usize, usize)>);
+
+/// Embedded code parsed for the current tree (`None`: it couldn't be parsed).
+#[derive(Default)]
+struct Injected {
+    tree_gen: u64,
+    trees: HashMap<InjectionKey, Option<Tree>>,
+}
+
+/// How deep embedded code may nest (PHP → HTML → CSS is three).
+const MAX_INJECTION_DEPTH: usize = 3;
+
+/// Find the code in other languages inside `tree` that touches `range` (bytes), parse
+/// it with its own grammar and add a layer for it to `out`, then look inside that code
+/// too. A grammar's `injections.scm` marks the code with `@injection.content` and names
+/// its language with an `@injection.language` capture (the node's text) or
+/// `(#set! injection.language "css")`. As in tree-sitter's own highlighter, the
+/// content's child nodes are left out unless `(#set! injection.include-children)`, and
+/// `(#set! injection.combined)` parses all of a pattern's matches as one piece of code
+/// (PHP's HTML around `<?php ?>`). `(#offset! @injection.content r c r c)` moves the
+/// content's start and end (YAML's `run: |` leaves out the `|`).
+#[allow(clippy::too_many_arguments)]
+fn injection_layers(
+    syn: &Syntax,
+    text: &[String],
+    g: &Grammar,
     tree: &Tree,
-    query: &Query,
+    range: std::ops::Range<usize>,
+    cache: &mut Injected,
+    depth: usize,
+    out: &mut Vec<(Arc<Query>, Tree)>,
+) {
+    if depth >= MAX_INJECTION_DEPTH {
+        return;
+    }
+    let Ok(Some(query)) = g.injections() else {
+        return;
+    };
+    let content_ix = query.capture_index_for_name("injection.content");
+    let lang_ix = query.capture_index_for_name("injection.language");
+    // (pattern, language) → ranges; combined patterns gather every match in the file.
+    let mut found: Vec<((usize, String), Vec<tree_sitter::Range>)> = vec![];
+    let mut cursor = QueryCursor::new();
+    // Combined code needs all its pieces; otherwise only what's on screen matters.
+    let any_combined = (0..query.pattern_count())
+        .any(|i| query.property_settings(i).iter().any(|p| &*p.key == "injection.combined"));
+    if !any_combined {
+        cursor.set_byte_range(range.clone());
+    }
+    let mut matches = cursor.matches(&query, tree.root_node(), Lines(text));
+    while let Some(m) = matches.next() {
+        if !tree_predicates_hold(&query, m) {
+            continue;
+        }
+        let props = query.property_settings(m.pattern_index);
+        let prop = |k: &str| props.iter().find(|p| &*p.key == k);
+        let combined = prop("injection.combined").is_some();
+        let children = prop("injection.include-children").is_some();
+        let lang = match prop("injection.language").and_then(|p| p.value.as_deref()) {
+            Some(l) => l.to_string(),
+            None => match m.captures().iter().find(|c| Some(c.index) == lang_ix) {
+                Some(c) => node_text(text, c.node),
+                None => continue,
+            },
+        };
+        let offset = query.general_predicates(m.pattern_index).iter().find_map(|p| {
+            (&*p.operator == "offset!").then(|| {
+                p.args[1..]
+                    .iter()
+                    .filter_map(|a| match a {
+                        tree_sitter::QueryPredicateArg::String(s) => s.parse::<isize>().ok(),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+            })
+        });
+        let mut ranges = vec![];
+        for c in m.captures().iter().filter(|c| Some(c.index) == content_ix) {
+            let mut r = c.node.range();
+            if let Some(o) = offset.as_deref().filter(|o| o.len() == 4) {
+                r = offset_range(text, r, o);
+            }
+            if children {
+                ranges.push(r);
+            } else {
+                ranges.extend(without_children(c.node, r));
+            }
+        }
+        if ranges.is_empty() {
+            continue;
+        }
+        let key = (if combined { m.pattern_index } else { usize::MAX }, lang);
+        match found.iter_mut().find(|f| combined && f.0 == key) {
+            Some(f) => f.1.extend(ranges),
+            None => found.push((key, ranges)),
+        }
+    }
+    for ((_, lang), mut ranges) in found {
+        ranges.sort_by_key(|r| r.start_byte);
+        ranges.dedup_by(|b, a| b.start_byte < a.end_byte);
+        if !ranges.iter().any(|r| r.start_byte < range.end && range.start < r.end_byte) {
+            continue;
+        }
+        let Some(ig) = syn.injected_grammar(&lang) else {
+            continue;
+        };
+        let Ok(iq) = ig.query() else {
+            continue;
+        };
+        let key = (ig.name.clone(), ranges.iter().map(|r| (r.start_byte, r.end_byte)).collect());
+        let itree = cache
+            .trees
+            .entry(key)
+            .or_insert_with(|| {
+                let mut p = Parser::new();
+                p.set_language(&ig.language).ok()?;
+                p.set_included_ranges(&ranges).ok()?;
+                p.parse_with_options(&mut |_, pt| read_at(text, pt), None, None)
+            })
+            .clone();
+        let Some(itree) = itree else {
+            continue;
+        };
+        out.push((iq, itree.clone()));
+        injection_layers(syn, text, &ig, &itree, range.clone(), cache, depth + 1, out);
+    }
+}
+
+/// A node's text.
+fn node_text(text: &[String], n: Node) -> String {
+    Lines(text).text(n).map(|b| String::from_utf8_lossy(b).into_owned()).collect()
+}
+
+/// `r` with its start and end moved by (rows, columns), as `#offset!` says.
+fn offset_range(text: &[String], r: tree_sitter::Range, o: &[isize]) -> tree_sitter::Range {
+    let mv = |p: Point, dr: isize, dc: isize| {
+        let row = (p.row as isize + dr).max(0) as usize;
+        let len = text.get(row).map_or(0, |l| l.len());
+        Point { row, column: ((p.column as isize + dc).max(0) as usize).min(len) }
+    };
+    let byte = |p: Point| text[..p.row.min(text.len())].iter().map(|l| l.len() + 1).sum::<usize>() + p.column;
+    let (s, e) = (mv(r.start_point, o[0], o[1]), mv(r.end_point, o[2], o[3]));
+    if (s.row, s.column) > (e.row, e.column) {
+        return r;
+    }
+    tree_sitter::Range { start_byte: byte(s), end_byte: byte(e), start_point: s, end_point: e }
+}
+
+/// The parts of `r` (a node's range) not covered by its children.
+fn without_children(node: Node, r: tree_sitter::Range) -> Vec<tree_sitter::Range> {
+    let mut out = vec![];
+    let (mut b, mut bp) = (r.start_byte, r.start_point);
+    let mut c = node.walk();
+    for child in node.children(&mut c) {
+        if child.start_byte() > b {
+            let e = child.start_byte().min(r.end_byte);
+            if e > b {
+                out.push(tree_sitter::Range { start_byte: b, end_byte: e, start_point: bp, end_point: child.start_position() });
+            }
+        }
+        if child.end_byte() > b {
+            b = child.end_byte();
+            bp = child.end_position();
+        }
+    }
+    if r.end_byte > b {
+        out.push(tree_sitter::Range { start_byte: b, end_byte: r.end_byte, start_point: bp, end_point: r.end_point });
+    }
+    out
+}
+
+/// Run each layer's highlight query (the file's own, then the code embedded in it) over
+/// lines `from..to` and turn captures into per-line spans. Later layers paint over
+/// earlier ones; within a layer inner nodes win over the nodes containing them, and for
+/// the same node the latest pattern in the query wins, as in tree-sitter's own
+/// highlighter: a query lists the general rule (`(identifier) @variable`) first and the
+/// more specific ones after it.
+fn highlight_lines(
+    layers: &[(Arc<Query>, Tree)],
     theme: &Theme,
     text: &[String],
     from: usize,
@@ -817,41 +1081,43 @@ fn highlight_lines(
     if from >= to {
         return out;
     }
-    let start_byte: usize = text[..from].iter().map(|l| l.len() + 1).sum();
-    let end_byte: usize = start_byte + text[from..to].iter().map(|l| l.len() + 1).sum::<usize>();
-    let styles: Vec<Option<Style>> = query
-        .capture_names()
-        .iter()
-        .map(|n| theme.style_for(n))
-        .collect();
-    let mut cursor = QueryCursor::new();
-    cursor.set_byte_range(start_byte..end_byte);
-    let mut caps = cursor.captures(query, tree.root_node(), Lines(text));
-    // (start byte, end byte, pattern, style, start point, end point)
-    let mut found: Vec<(usize, usize, usize, Style, Point, Point)> = vec![];
-    while let Some((m, i)) = caps.next() {
-        let c = m.captures()[*i];
-        let Some(style) = styles[c.index as usize] else {
-            continue;
-        };
-        if !tree_predicates_hold(query, m) {
-            continue;
+    let (start_byte, end_byte) = byte_range(text, from, to);
+    // (layer, start byte, end byte, pattern, style, start point, end point)
+    let mut found: Vec<(usize, usize, usize, usize, Style, Point, Point)> = vec![];
+    for (layer, (query, tree)) in layers.iter().enumerate() {
+        let styles: Vec<Option<Style>> = query
+            .capture_names()
+            .iter()
+            .map(|n| theme.style_for(n))
+            .collect();
+        let mut cursor = QueryCursor::new();
+        cursor.set_byte_range(start_byte..end_byte);
+        let mut caps = cursor.captures(query, tree.root_node(), Lines(text));
+        while let Some((m, i)) = caps.next() {
+            let c = m.captures()[*i];
+            let Some(style) = styles[c.index as usize] else {
+                continue;
+            };
+            if !tree_predicates_hold(query, m) {
+                continue;
+            }
+            let n = c.node;
+            found.push((
+                layer,
+                n.start_byte(),
+                n.end_byte(),
+                m.pattern_index,
+                style,
+                n.start_position(),
+                n.end_position(),
+            ));
         }
-        let n = c.node;
-        found.push((
-            n.start_byte(),
-            n.end_byte(),
-            m.pattern_index,
-            style,
-            n.start_position(),
-            n.end_position(),
-        ));
     }
-    // Paint outer nodes first, inner ones over them; for the same node, earlier patterns
-    // first so the latest pattern ends up on top.
-    found.sort_by_key(|f| (f.0, Reverse(f.1), f.2));
+    // Paint layer by layer; outer nodes first, inner ones over them; for the same node,
+    // earlier patterns first so the latest pattern ends up on top.
+    found.sort_by_key(|f| (f.0, f.1, Reverse(f.2), f.3));
     let mut paint: Vec<Vec<Option<Style>>> = vec![vec![]; out.len()];
-    for (_, _, _, style, s, e) in found {
+    for (_, _, _, _, style, s, e) in found {
         for row in s.row.max(from)..=e.row.min(to - 1) {
             let len = text[row].len();
             let line = &mut paint[row - from];
@@ -936,6 +1202,9 @@ mod tests {
             } else if let Err(e) = g.query() {
                 bad.push(e);
             }
+            if let Err(e) = g.injections() {
+                bad.push(e);
+            }
         }
         assert!(bad.is_empty(), "{}", bad.join("\n"));
     }
@@ -992,6 +1261,40 @@ mod tests {
                 assert!(at(0, 21).is_some(), "php: echo {:?}", all());
             }
         }
+    }
+
+    /// Code inside another language is parsed with its own grammar and colored over the
+    /// outer file (tree-sitter injections), nested too: PHP's page is HTML, whose
+    /// `<style>` is CSS.
+    #[test]
+    fn embedded_code_is_colored_with_tree_sitter() {
+        let mut s = Syntax::load("Monokai Extended");
+        s.set_languages(&crate::config::Config::builtin().languages);
+        let st = |c: &str| s.theme.style_for(c);
+        let kw = st("keyword");
+        let at = |g: &str, src: &str, line: usize, word: &str| style_of(&s, g, src, line, word);
+        let page = "<style>p { margin: 2px; }</style>\n<script>let n = 1;</script>\n";
+        assert_eq!(at("html", page, 1, "let"), kw, "html: JS");
+        assert_eq!(at("html", page, 0, "2px"), st("number"), "html: CSS");
+        let php = "<div class=\"a\"><?php echo $x; ?></div>\n<style>p { margin: 2px; }</style>\n";
+        assert_eq!(at("php", php, 0, "div"), st("tag"), "php: HTML tag");
+        assert_eq!(at("php", php, 0, "echo"), kw, "php: PHP");
+        assert_eq!(at("php", php, 1, "2px"), st("number"), "php: CSS in the HTML");
+        let make = "build:\n\tif [ -f x ]; then echo $(CC); fi\n";
+        assert_eq!(at("make", make, 1, "if"), kw, "make: shell");
+        assert_eq!(at("make", make, 1, "then"), kw, "make: shell");
+        let svg = "<svg>\n<style>circle { r: 2px; }</style>\n</svg>\n";
+        assert_eq!(at("xml", svg, 1, "2px"), st("number"), "svg: CSS");
+        let js = "const t = html`<p class=\"x\">${n}</p>`;\nconst u = `<p>`;\n";
+        assert_eq!(at("javascript", js, 0, "p class"), st("tag"), "js: html``");
+        assert_eq!(at("javascript", js, 1, "<p>"), st("string"), "js: plain template stays a string");
+        let yaml = "steps:\n  - run: |\n      if true; then echo hi; fi\n  - run: echo $HOME\n";
+        assert_eq!(at("yaml", yaml, 2, "if"), kw, "yaml: run block");
+        assert_ne!(at("yaml", yaml, 3, "$HOME"), at("yaml", yaml, 3, "echo"), "yaml: one-line run");
+        let rb = "x = <<~HTML\n  <p>hi</p>\nHTML\n";
+        assert_eq!(at("ruby", rb, 1, "p"), st("tag"), "ruby: heredoc");
+        let md = "# T\n\n```rust\nfn main() {}\n```\n";
+        assert_eq!(at("markdown", md, 3, "fn"), kw, "markdown: fenced code");
     }
 
     /// Makefile recipe lines are colored as shell commands (by the regex grammar; the
@@ -1093,6 +1396,9 @@ mod tests {
         assert_eq!(style_of(&s, "go", go, 1, "len"), st("function.builtin"));
         let json = "{ \"key\": \"value\" }\n";
         assert_ne!(style_of(&s, "json", json, 0, "key"), style_of(&s, "json", json, 0, "value"));
+        let jsonc = "{\n  // note\n  \"key\": 1 /* why */\n}\n";
+        assert_eq!(style_of(&s, "json", jsonc, 1, "note"), st("comment"));
+        assert_eq!(style_of(&s, "json", jsonc, 2, "why"), st("comment"));
     }
 
     #[test]
@@ -1119,7 +1425,7 @@ mod tests {
         let mut p = Parser::new();
         p.set_language(&g.language).unwrap();
         let tree = p.parse(text.join("\n"), None).unwrap();
-        let spans = highlight_lines(&tree, &q, &s.theme, &text, 0, 2);
+        let spans = highlight_lines(&[(Arc::new(q), tree)], &s.theme, &text, 0, 2);
         let at = |ln: usize, word: &str| {
             let col = text[ln].find(word).unwrap();
             spans[ln].iter().find(|sp| sp.0 <= col && col < sp.1).map(|sp| sp.2)

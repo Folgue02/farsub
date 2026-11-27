@@ -40,9 +40,7 @@
   every theme has (decided 2026-11-18): `markup.raw` (code) uses `string`, `markup.link`
   uses `constant`, `markup.heading` uses `keyword`, so Markdown shows its structure in
   every theme. Highlight queries use the `markup.*` names themes style, not
-  nvim-treesitter's old `@text.*` ones (a test checks). Tree-sitter grammars don't
-  get language injections yet (Markdown's inline grammar, code in HTML/Svelte/Vue), which
-  is why Markdown, PHP, HTML, Svelte, Vue and Makefiles use the regex highlighter by default (see below). 29 of the bundled themes were converted once
+  nvim-treesitter's old `@text.*` ones (a test checks). 29 of the bundled themes were converted once
   from the color schemes FarSub used before. "Tsoding" was converted from the MIT-licensed
   [Tsoding Color Theme](https://github.com/JoaoAJMatos/Tsoding-Color-Theme) for VS Code;
   a theme taken from elsewhere carries its source and license notice in a comment at the
@@ -114,8 +112,34 @@
   tree-sitter, where the regex grammar does no better: XML/SVG (neither colors
   `<style>`/`<script>`), JavaScript tagged template strings (html, css, sql), Nix and YAML
   (shell in strings), Dockerfile `RUN` lines. Ruby's regex grammar colors SQL/HTML
-  heredocs, but not worth Ruby's tree-sitter precision. Nothing else depends on the
-  tree-sitter parse, so regex mode loses nothing but its precision. No per-file switch: the setting applies live.
+  heredocs, but not worth Ruby's tree-sitter precision. Those cases are now covered by
+  injections (below); PHP, HTML, Svelte, Vue and Makefiles stay on `"regex"` by default
+  (decided 2026-11-27) because the user confirmed they look right and the regex CSS
+  grammar colors values such as `red` that tree-sitter's CSS query leaves plain. Nothing
+  else depends on the tree-sitter parse, so regex mode loses nothing but its precision.
+  No per-file switch: the setting applies live.
+- **Embedded code in tree-sitter** (injections; decided 2026-11-27): code in another
+  language inside a file is parsed with that language's grammar and colored over the
+  outer file's colors, up to three levels deep (PHP → HTML → CSS). A grammar's
+  `queries/<grammar>/injections.scm` (overridable like `highlights.scm`) marks the code
+  with `@injection.content` and names the language with an `@injection.language` capture
+  (the node's text: a fence's `rust`, a heredoc's `SQL`, a `/* bash */` comment) or
+  `(#set! injection.language "css")`. Like tree-sitter's own highlighter, a content
+  node's children are left out unless `(#set! injection.include-children)`,
+  `(#set! injection.combined)` reads all of a pattern's matches as one document, and
+  `#offset!` moves the content's edges. The name is matched to a grammar's name, a
+  language's name or one of its extensions, in any case (`js`, `sh`, `yml`, `svg`
+  aliases). A language whose grammar isn't installed stays plain (it isn't installed for
+  this). Only the visible lines' embedded code is parsed (combined code needs the whole
+  file); it is kept while scrolling and parsed again after an edit. Bundled: HTML
+  (`<script>`, `<style>`), PHP (the page as HTML, heredocs), JavaScript/TypeScript/TSX
+  (templates tagged `html`, `css`, `sql`, `xml`, `svg`, `graphql`, `gql`, `markdown`,
+  `md`), Make (recipes as shell), XML/SVG (`<style>`, `<script>`), Ruby (heredocs by
+  name), YAML (`run:`, `script:`, `before_script:`, `after_script:` as shell), Markdown
+  (fenced code, HTML blocks, front matter), Svelte and Vue (`<script>`, including
+  `lang="ts"`, `<style>`, template expressions), Dockerfile (`RUN`/`CMD` shell form), Nix
+  (build phases, `writeShellScript`, a language comment before `''…''`). Tests color
+  each of these, the installable ones compiled from source.
 - 37 recipes ship: Batch, C#, CMake, CUDA, Dart, Dockerfile, Elixir, Elm, Erlang, Fish,
   F#, Gleam, GLSL, Groovy, Haskell, Julia, KDL, Kotlin, Less, nginx, Nix, OCaml, Odin, PowerShell, Prisma,
   Protocol Buffers, R, Scala, SCSS, Solidity, SQL, Starlark, Svelte, Swift, Vim script,
@@ -139,7 +163,11 @@
   indentation, the closing one after the last non-space character) and unwraps them when
   every line already is. Blank lines are left alone. HTML, XML, Markdown, Svelte and Vue
   use `<!-- -->`, CSS `/* */`, OCaml `(* *)`. A language with a line comment always uses
-  that. JSON has no comments, so it does nothing there.
+  that. In a language with `<!-- -->` comments, lines inside a `<script>` use `//` and
+  lines inside a `<style>` `/* */` (decided 2026-11-27), going by the tags on the lines
+  above the selection. JSON has no comments, so it does nothing there; JSON with
+  Comments (`jsonc`: `.jsonc`, `.json5`, `tsconfig.json`, `jsconfig.json`,
+  `devcontainer.json`, `.babelrc`, `.eslintrc`) uses `//`.
 - **LakeScript** (`.lks`, `#!…lks` scripts; decided 2026-11-18, temporary until it has a
   tree-sitter grammar): a built-in language with a bundled regex grammar
   (`runtime/syntaxes/LakeScript.sublime-syntax`) following LakeScript 0.10's lexical

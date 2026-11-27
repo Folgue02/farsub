@@ -1999,12 +1999,24 @@ impl Buffer {
         if self.read_only {
             return false;
         }
+        // In HTML-like files, a `<script>` holds JavaScript and a `<style>` CSS.
+        if self.block_comment.as_ref().is_some_and(|b| b.0 == "<!--") {
+            match embedded_block(&self.lines, self.sel_lines().0) {
+                Some(Embedded::Script) => return self.toggle_line_comment("//"),
+                Some(Embedded::Style) => return self.toggle_block_comment_lines("/*", "*/"),
+                None => {}
+            }
+        }
         let Some(tok) = self.comment.clone() else {
             return match self.block_comment.clone() {
                 Some((open, close)) => self.toggle_block_comment_lines(&open, &close),
                 None => false,
             };
         };
+        self.toggle_line_comment(&tok)
+    }
+
+    fn toggle_line_comment(&mut self, tok: &str) -> bool {
         let before = self.begin();
         let (s, e) = self.sel_lines();
         let nonempty: Vec<usize> = (s..=e)
@@ -2015,12 +2027,12 @@ impl Buffer {
         }
         let all = nonempty
             .iter()
-            .all(|&l| self.lines[l].trim_start().starts_with(tok.as_str()));
+            .all(|&l| self.lines[l].trim_start().starts_with(tok));
         if all {
             for &l in &nonempty {
                 let line = &self.lines[l];
                 let ws = line.chars().take_while(|c| c.is_whitespace()).count();
-                let mut n = char_len(&tok);
+                let mut n = char_len(tok);
                 if line.chars().nth(ws + n) == Some(' ') {
                     n += 1;
                 }
@@ -2348,6 +2360,39 @@ impl Buffer {
     }
 }
 
+/// Code in another language inside an HTML-like file.
+#[derive(Debug, PartialEq)]
+enum Embedded {
+    Script,
+    Style,
+}
+
+/// Whether line `line` is inside a `<script>` or `<style>` block, going by the tags on
+/// the lines before it.
+fn embedded_block(lines: &[String], line: usize) -> Option<Embedded> {
+    let mut inside = None;
+    for l in &lines[..line.min(lines.len())] {
+        let l = l.to_ascii_lowercase();
+        let mut i = 0;
+        while let Some(at) = l[i..].find('<') {
+            let rest = &l[i + at..];
+            let tag = |t: &str| {
+                rest.strip_prefix(t)
+                    .is_some_and(|r| r.starts_with(|c: char| c == '>' || c.is_whitespace()) || r.is_empty())
+            };
+            if tag("<script") {
+                inside = Some(Embedded::Script);
+            } else if tag("<style") {
+                inside = Some(Embedded::Style);
+            } else if rest.starts_with("</script") || rest.starts_with("</style") {
+                inside = None;
+            }
+            i += at + 1;
+        }
+    }
+    inside
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2491,11 +2536,34 @@ mod tests {
 
     /// The built-in block-comment languages have their markers.
     #[test]
+    fn comments_inside_script_and_style_use_their_language() {
+        let mut b = buf("<p>a</p>\n<script type=\"module\">\n  let a = 1;\n</script>\n<style>\n  p { margin: 0; }\n</style>\n<p>b</p>");
+        b.comment = None;
+        b.block_comment = Some(("<!--".into(), "-->".into()));
+        for (line, want) in [
+            (2, "  // let a = 1;"),
+            (5, "  /* p { margin: 0; } */"),
+            (7, "<!-- <p>b</p> -->"),
+            (0, "<!-- <p>a</p> -->"),
+        ] {
+            b.goto(Pos::new(line, 0));
+            assert!(b.toggle_comment());
+            assert_eq!(b.lines[line], want);
+        }
+    }
+
+    #[test]
     fn block_comment_languages() {
         let langs = crate::config::Config::builtin().languages;
         for (name, open) in [("html", "<!--"), ("css", "/*"), ("ocaml", "(*"), ("markdown", "<!--")] {
             let l = langs.iter().find(|l| l.name == name).unwrap();
             assert_eq!(l.block_comment.as_ref().map(|b| b.0.as_str()), Some(open), "{name}");
+        }
+        // Config files that allow comments open as JSON with Comments, which toggles `//`.
+        let c = crate::config::Config::builtin();
+        for f in ["tsconfig.json", ".eslintrc", "devcontainer.json", "a.jsonc"] {
+            let l = c.language_for(std::path::Path::new(f), "").unwrap();
+            assert_eq!((l.name.as_str(), l.comment.as_deref()), ("jsonc", Some("//")), "{f}");
         }
     }
 
