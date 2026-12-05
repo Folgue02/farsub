@@ -480,7 +480,7 @@ impl App {
                     };
                     crate::log::push(level, &src, m);
                     if method == "window/showMessage" && t <= 2 {
-                        self.status = Some((format!("LSP: {m}"), Instant::now()));
+                        self.set_status(format!("LSP: {m}"));
                     }
                 }
             }

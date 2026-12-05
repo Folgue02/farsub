@@ -65,9 +65,8 @@ impl Gui {
         // A status message, else the diagnostic under the cursor (else on its line), the
         // most severe first, colored by severity.
         let msg = app
-            .status
-            .as_ref()
-            .map(|s| (s.0.clone(), c.accent))
+            .status_message()
+            .map(|s| (s.to_string(), c.accent))
             .or_else(|| {
                 let (sev, text) = app.diagnostic_at_cursor()?;
                 let col = match sev {

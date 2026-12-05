@@ -460,6 +460,9 @@ pub struct App {
     pub hover: Option<Hover>,
     pub signature: Option<SignatureHelp>,
     pub status: Option<(String, Instant)>,
+    /// Where the caret was (buffer id, position) when the status message appeared: once
+    /// it moves onto a diagnostic, the diagnostic takes the message's place.
+    status_caret: Option<(usize, Pos)>,
     pub lsp: Manager,
     lsp_warned: HashSet<String>,
     pub diagnostics: HashMap<PathBuf, Vec<Diag>>,
@@ -602,6 +605,7 @@ impl App {
             hover: None,
             signature: None,
             status: None,
+            status_caret: None,
             lsp: Manager::new(tx.clone()),
             lsp_warned: HashSet::new(),
             diagnostics: HashMap::new(),
@@ -701,7 +705,29 @@ impl App {
     pub fn msg(&mut self, s: impl Into<String>) {
         let s = s.into();
         crate::log::info("app", &s);
+        self.set_status(s);
+    }
+
+    /// Show a status message (without logging it).
+    pub(super) fn set_status(&mut self, s: String) {
         self.status = Some((s, Instant::now()));
+        self.status_caret = self.caret_key();
+    }
+
+    /// The focused file's caret: (buffer id, position).
+    fn caret_key(&self) -> Option<(usize, Pos)> {
+        self.buf().map(|b| (b.id, b.cursor))
+    }
+
+    /// The status message to show: none once the caret has moved onto a diagnostic,
+    /// which then shows in its place (a message never covers it after a move).
+    pub fn status_message(&self) -> Option<&str> {
+        let s = self.status.as_ref()?;
+        let moved = self.status_caret != self.caret_key();
+        if moved && self.diagnostic_at_cursor().is_some() {
+            return None;
+        }
+        Some(&s.0)
     }
 
     /// Expire the status message; returns true if the UI needs a repaint.
@@ -728,6 +754,11 @@ impl App {
         if let Some((_, t)) = &self.status
             && t.elapsed() > Duration::from_secs(6)
         {
+            self.status = None;
+            return true;
+        }
+        // Replaced by the diagnostic the caret moved onto: it doesn't come back after.
+        if self.status.is_some() && self.status_message().is_none() {
             self.status = None;
             return true;
         }

@@ -3799,6 +3799,22 @@ fn diagnostic_under_the_cursor_shows_in_the_status_bar() {
     // Elsewhere on the line: the most severe on the line; another line: nothing.
     assert_eq!(at(&mut h, 0, 0).map(|d| d.0), Some(1));
     assert_eq!(at(&mut h, 1, 0), None);
+
+    // A message (Save's) shows over the diagnostic until the caret moves; moving onto a
+    // diagnostic replaces it for good, moving where there's none keeps it.
+    at(&mut h, 0, 9);
+    h.state_mut().app.run(crate::commands::Command::Save);
+    steps(&mut h, 2);
+    assert!(h.state().app.status_message().is_some_and(|m| m.starts_with("Saved")));
+    at(&mut h, 1, 2);
+    steps(&mut h, 2);
+    assert!(h.state().app.status_message().is_some(), "no diagnostic there: kept");
+    at(&mut h, 0, 4);
+    steps(&mut h, 2);
+    assert_eq!(h.state().app.status_message(), None, "the diagnostic replaces it");
+    at(&mut h, 1, 2);
+    steps(&mut h, 2);
+    assert_eq!(h.state().app.status_message(), None, "and it doesn't come back");
 }
 
 /// A middle click on the pomodoro widget opens the pomodoro tab (one at most); in it,
