@@ -33,7 +33,8 @@
   checked. Other predicates (`#is-not? local`, `#set!`) are ignored, so their patterns
   always apply.
 - Themes are TOML (`themes/*.toml`): `[editor]` colors (background, foreground,
-  selection, line_highlight, gutter, guide, active_guide, caret, find_highlight, and the
+  selection, line_highlight, gutter, guide, active_guide, caret, find_highlight,
+  git_added, git_modified, git_deleted, bracket_match, and the
   [timer widget](timers.md) colors) and `[syntax]` styles
   per capture (`"#RRGGBB"` or `{ fg, bold, italic, underline }`), looked up from specific to
   general (`function.builtin` → `function`). Markup a theme doesn't style borrows a color

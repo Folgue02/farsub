@@ -20,6 +20,7 @@ use crate::keys::Key;
 
 mod editor_view;
 mod find_view;
+mod markdown;
 mod icons;
 mod menus;
 mod modals;
@@ -173,6 +174,14 @@ pub struct Gui {
     hover_rect: Option<Rect>,
     /// Screen position of a mouse-hover popup's anchor (None = at the cursor).
     hover_anchor_px: Option<Pos2>,
+    /// Markdown previews: the renderer's cache, and each previewed file's text by
+    /// (buffer id → version, text).
+    md_cache: egui_commonmark::CommonMarkCache,
+    md_text: HashMap<usize, (i32, std::sync::Arc<markdown::Doc>)>,
+    /// Files whose preview reads them from disk (their tab is closed), by modified time.
+    md_disk: HashMap<PathBuf, (Option<std::time::SystemTime>, std::sync::Arc<markdown::Doc>)>,
+    /// A preview's heading to scroll to (a followed `#anchor` link), by preview id.
+    md_anchor: HashMap<usize, String>,
     /// Where the keyboard-opened context menu should appear (cursor / selected row).
     pub keyboard_spot: Option<Pos2>,
     sidebar_sel_px: Option<Pos2>,
@@ -225,6 +234,8 @@ impl Gui {
             g.native_menu = crate::native_menu::NativeMenu::install(&g.app, tx.clone());
         }
         cc.egui_ctx.set_visuals(egui::Visuals::dark());
+        // Images in Markdown previews (PNG, JPEG, GIF from files).
+        egui_extras::install_image_loaders(&cc.egui_ctx);
         g.last_title.clear();
         g
     }
@@ -267,6 +278,10 @@ impl Gui {
             status_hits: vec![],
             hover_rect: None,
             hover_anchor_px: None,
+            md_cache: Default::default(),
+            md_text: HashMap::new(),
+            md_disk: HashMap::new(),
+            md_anchor: HashMap::new(),
             keyboard_spot: None,
             sidebar_sel_px: None,
             tab_scroll: HashMap::new(),
@@ -1068,6 +1083,23 @@ impl Gui {
                     "The font \"{name}\" isn't installed or can't be drawn; using the built-in one"
                 )),
             }
+        }
+        // Proportional text (the Markdown preview) falls back to the monospace fonts, which
+        // have arrows and other symbols the built-in proportional font lacks.
+        let mono = defs.families.get(&egui::FontFamily::Monospace).cloned().unwrap_or_default();
+        let prop = defs.families.entry(egui::FontFamily::Proportional).or_default();
+        for f in mono {
+            if !prop.contains(&f) {
+                prop.push(f);
+            }
+        }
+        // Last in line: symbols the built-in fonts lack (the Markdown preview's copy button).
+        defs.font_data.insert(
+            "farsub-symbols".into(),
+            std::sync::Arc::new(egui::FontData::from_static(crate::fonts::symbols())),
+        );
+        for fam in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
+            defs.families.entry(fam).or_default().push("farsub-symbols".into());
         }
         ctx.set_fonts(defs);
     }

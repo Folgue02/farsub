@@ -38,6 +38,8 @@ mod completion;
 mod console;
 mod context_menu;
 mod editing;
+mod fetch;
+mod git;
 mod find;
 mod groups;
 mod helpers;
@@ -45,6 +47,7 @@ mod hover;
 mod info;
 mod input;
 mod lsp_client;
+mod markdown;
 mod menus;
 mod modal;
 mod palettes;
@@ -75,6 +78,10 @@ pub enum AppEvent {
     Disk(Vec<buffers::DiskState>),
     /// Background WakaTime work finished (wakatime.rs).
     WakaTime(crate::wakatime::Event),
+    /// Fill From URL finished (buffer id, URL, the text or an error).
+    Fetched(usize, String, Result<String, String>),
+    /// A file's committed lines arrived (None: not tracked).
+    GitBase(PathBuf, Option<Vec<String>>),
 }
 
 /// Event sender that also wakes the GUI so background results show up immediately.
@@ -181,6 +188,8 @@ pub enum PromptKind {
     RenameMove(PathBuf, PathBuf),
     SaveAs,
     OpenPath,
+    /// Fill File From URL: the URL (for this buffer id).
+    FillUrl(usize),
     RenameSymbol,
     PackageUrl,
     OpenProject,
@@ -229,6 +238,8 @@ pub enum ConfirmKind {
     Overwrite(usize),
     /// Replace what the last Find in Files found.
     ReplaceInFiles,
+    /// Replace a buffer's contents with what a URL returns (buffer id, URL).
+    FillFromUrl(usize, String),
     Quit,
 }
 
@@ -470,6 +481,12 @@ pub struct App {
     pub problems: ProblemsView,
     pub files: HashMap<PathBuf, Vec<String>>,
     indexing: HashSet<PathBuf>,
+    /// `tree.disk_events` when `files` was last known good.
+    files_events: u64,
+    /// Committed text of files shown (git change marks), by path.
+    git_base: HashMap<PathBuf, git::GitBase>,
+    /// Change marks by buffer id, for ((version, base serial)).
+    git_marks: HashMap<usize, ((i32, u64), Arc<Vec<crate::git::Hunk>>)>,
     pub search: Option<String>,
     /// The find panel (Find, Replace, Find in Files).
     pub find: FindPanel,
@@ -612,6 +629,9 @@ impl App {
             problems: ProblemsView::default(),
             files: HashMap::new(),
             indexing: HashSet::new(),
+            files_events: 0,
+            git_base: HashMap::new(),
+            git_marks: HashMap::new(),
             search: None,
             find: FindPanel::default(),
             find_opts: Default::default(),
@@ -734,6 +754,14 @@ impl App {
     pub fn tick(&mut self) -> bool {
         self.redetect_shebang();
         self.pomodoro_tab_title();
+        self.markdown_preview_titles();
+        // Files created, deleted or renamed outside FarSub: Goto Anything indexes again
+        // the next time it's opened.
+        if self.tree.disk_events != self.files_events {
+            self.files_events = self.tree.disk_events;
+            self.files.clear();
+        }
+        self.git_tick();
         self.wakatime_tick(Instant::now());
         if self.timers.tick(crate::timers::now()) {
             return true;

@@ -5529,3 +5529,472 @@ fn completion_imports_keep_the_cursor_on_the_name() {
     assert_eq!(text, "use a::{X, Date}; Date");
     assert_eq!(cur, (0, 22));
 }
+
+#[test]
+fn editorconfig_indentation_and_tidying_on_save() {
+    use crate::commands::Command;
+    let ec = "root = true\n[*]\nindent_style = tab\ntab_width = 8\n\
+              [*.txt]\ntrim_trailing_whitespace = true\ninsert_final_newline = true\nend_of_line = crlf\n\
+              [*.bom]\ncharset = utf-8-bom\n";
+    let d = project(
+        "editorconfig",
+        &[(".editorconfig", ec), ("a.txt", "x  \n  y\t"), ("plain.md", "keep  \nno newline")],
+    );
+    let mut h = harness(&d);
+    // Indentation comes from .editorconfig, not from the file's own (two spaces).
+    h.state_mut().app.open_file(&d.join("a.txt"), true);
+    steps(&mut h, 2);
+    let b = h.state().app.buf().unwrap();
+    assert_eq!((b.indent_unit.as_str(), b.tab_size), ("\t", 8));
+    // Saving trims line ends, adds the final line break and writes CRLF; the caret stays.
+    h.state_mut().app.buf_mut().unwrap().goto(Pos { line: 0, col: 3 });
+    h.state_mut().app.buf_mut().unwrap().modified = true;
+    h.state_mut().app.run(Command::Save);
+    steps(&mut h, 2);
+    assert_eq!(std::fs::read_to_string(d.join("a.txt")).unwrap(), "x\r\n  y\r\n");
+    assert_eq!(h.state().app.buf().unwrap().cursor, Pos { line: 0, col: 1 });
+    // One undo step brings the whitespace back.
+    h.state_mut().app.run(Command::Undo);
+    assert_eq!(h.state().app.buf().unwrap().lines, vec!["x  ", "  y\t"]);
+    // Files .editorconfig says nothing about (and the settings off): saved as they are.
+    h.state_mut().app.open_file(&d.join("plain.md"), true);
+    h.state_mut().app.buf_mut().unwrap().modified = true;
+    h.state_mut().app.run(Command::Save);
+    steps(&mut h, 2);
+    assert_eq!(std::fs::read_to_string(d.join("plain.md")).unwrap(), "keep  \nno newline");
+    // The settings do the same without .editorconfig.
+    h.state_mut().app.config.editor.trim_trailing_whitespace = true;
+    h.state_mut().app.config.editor.insert_final_newline = true;
+    h.state_mut().app.buf_mut().unwrap().modified = true;
+    h.state_mut().app.run(Command::Save);
+    steps(&mut h, 2);
+    assert_eq!(std::fs::read_to_string(d.join("plain.md")).unwrap(), "keep\nno newline\n");
+    // A new file starts in .editorconfig's charset.
+    h.state_mut().app.open_new_path(d.join("new.bom"));
+    typ(&mut h, "hi");
+    h.state_mut().app.run(Command::Save);
+    steps(&mut h, 2);
+    // (insert_final_newline is still on from above.)
+    assert_eq!(std::fs::read(d.join("new.bom")).unwrap(), b"\xEF\xBB\xBFhi\n");
+    // Editing .editorconfig here applies to the files already open once it's saved.
+    h.state_mut().app.open_file(&d.join(".editorconfig"), true);
+    {
+        let b = h.state_mut().app.buf_mut().unwrap();
+        let last = b.lines.len() - 1;
+        b.apply_edits(vec![(Pos { line: 0, col: 0 }, Pos { line: last, col: 0 }, "root = true\n[*]\nindent_style = space\nindent_size = 3\n".into())]);
+    }
+    h.state_mut().app.run(Command::Save);
+    steps(&mut h, 2);
+    let a = h.state().app.buffers.iter().find(|b| b.path.as_deref() == Some(d.join("a.txt").as_path())).unwrap();
+    assert_eq!((a.indent_unit.as_str(), a.tab_size), ("   ", 3));
+}
+
+#[test]
+fn git_gutter_marks_changes_since_the_last_commit() {
+    use crate::commands::Command;
+    use crate::git::{Hunk, Kind};
+    let d = project("gitgutter", &[("a.rs", "one\ntwo\nthree\nfour\nfive\n"), ("new.txt", "x\n")]);
+    let git = |args: &[&str]| {
+        std::process::Command::new("git").arg("-C").arg(&d).args(args).output().map(|o| o.status.success())
+    };
+    if git(&["init", "-q"]).is_err() {
+        eprintln!("git isn't installed: skipped");
+        return;
+    }
+    let setup = [
+        vec!["config", "user.email", "t@example.com"],
+        vec!["config", "user.name", "t"],
+        vec!["config", "commit.gpgsign", "false"],
+        vec!["add", "a.rs"],
+        vec!["commit", "-q", "-m", "first"],
+    ];
+    for a in setup {
+        assert!(git(&a).unwrap(), "git {a:?}");
+    }
+    let mut h = harness(&d);
+    h.state_mut().app.open_file(&d.join("a.rs"), true);
+    let id = h.state().app.buf().unwrap().id;
+    let hunks = |h: &Harness<'static, Gui>| h.state().app.git_hunks(id).map(|v| v.to_vec());
+    assert!(wait(&mut h, 5, |g| g.app.git_hunks(id).is_some()));
+    assert_eq!(hunks(&h), Some(vec![]), "nothing changed yet");
+    // Change "two", add a line after "three", delete "five".
+    {
+        let b = h.state_mut().app.buf_mut().unwrap();
+        b.apply_edits(vec![
+            (Pos { line: 1, col: 0 }, Pos { line: 1, col: 3 }, "TWO".into()),
+            (Pos { line: 3, col: 0 }, Pos { line: 3, col: 0 }, "added\n".into()),
+            (Pos { line: 3, col: 4 }, Pos { line: 4, col: 4 }, String::new()),
+        ]);
+    }
+    steps(&mut h, 2);
+    assert_eq!(
+        hunks(&h),
+        Some(vec![
+            Hunk { start: 1, end: 2, kind: Kind::Modified },
+            Hunk { start: 3, end: 4, kind: Kind::Added },
+            Hunk { start: 5, end: 5, kind: Kind::Deleted },
+        ]),
+        "{:?}",
+        h.state().app.buf().unwrap().lines
+    );
+    shot(&mut h, "git_gutter");
+    // Next / Previous Change walk the runs, wrapping around.
+    h.state_mut().app.buf_mut().unwrap().goto(Pos { line: 0, col: 0 });
+    let line = |h: &mut Harness<'static, Gui>, cmd| {
+        h.state_mut().app.run(cmd);
+        h.state().app.buf().unwrap().cursor.line
+    };
+    assert_eq!(line(&mut h, Command::GitNextChange), 1);
+    assert_eq!(line(&mut h, Command::GitNextChange), 3);
+    assert_eq!(line(&mut h, Command::GitNextChange), 5);
+    assert_eq!(h.state().app.status_message(), Some("Change 3 of 3"));
+    assert_eq!(line(&mut h, Command::GitNextChange), 1);
+    assert_eq!(line(&mut h, Command::GitPrevChange), 5);
+    // Saved and committed from outside: the marks go once the watcher reports it.
+    h.state_mut().app.run(Command::Save);
+    steps(&mut h, 2);
+    assert!(git(&["commit", "-q", "-am", "second"]).unwrap());
+    assert!(wait(&mut h, 10, |g| g.app.git_hunks(id).is_some_and(|v| v.is_empty())));
+    // An untracked file has no marks.
+    h.state_mut().app.open_file(&d.join("new.txt"), true);
+    let nid = h.state().app.buf().unwrap().id;
+    typ(&mut h, "more ");
+    assert!(wait(&mut h, 5, |g| g.app.git_hunks(nid).is_some()));
+    assert_eq!(h.state().app.git_hunks(nid).unwrap().len(), 0);
+}
+
+#[test]
+fn matching_brackets_by_syntax_tree() {
+    let d = project("brackets", &[("m.rs", "fn f(a: &str) {\n    g(\"(\", a);\n}\n")]);
+    let mut h = harness(&d);
+    h.state_mut().app.open_file(&d.join("m.rs"), true);
+    steps(&mut h, 3);
+    let at = |h: &mut Harness<'static, Gui>, line, col| {
+        h.state_mut().app.buf_mut().unwrap().goto(Pos { line, col });
+        steps(h, 1);
+        crate::brackets::matching(h.state().app.buf().unwrap())
+    };
+    let p = |line, col| Pos { line, col };
+    assert!(h.state().app.buf().unwrap().hl.current_tree().is_some(), "parsed");
+    // Before or after a bracket.
+    assert_eq!(at(&mut h, 0, 4), Some((p(0, 4), p(0, 12))));
+    assert_eq!(at(&mut h, 0, 13), Some((p(0, 12), p(0, 4))));
+    assert_eq!(at(&mut h, 0, 14), Some((p(0, 14), p(2, 0))));
+    // The "(" in the string pairs with nothing, and doesn't throw off the call's pair.
+    assert_eq!(at(&mut h, 1, 7), None);
+    assert_eq!(at(&mut h, 1, 5), Some((p(1, 5), p(1, 12))));
+    at(&mut h, 1, 5);
+    shot(&mut h, "matching_brackets");
+}
+
+/// Serves `body` for /ok and a 404 for anything else, on a local port, for `n` requests.
+fn http_server(body: &'static str, n: usize) -> String {
+    use std::io::{Read, Write};
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = l.local_addr().unwrap();
+    std::thread::spawn(move || {
+        for s in l.incoming().take(n) {
+            let mut s = s.unwrap();
+            let mut req = [0u8; 2048];
+            let len = s.read(&mut req).unwrap_or(0);
+            let req = String::from_utf8_lossy(&req[..len]);
+            let (status, body) = if req.starts_with("GET /ok ") {
+                ("200 OK", body)
+            } else {
+                ("404 Not Found", "nope")
+            };
+            let _ = write!(
+                s,
+                "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+        }
+    });
+    format!("http://{addr}")
+}
+
+#[test]
+fn fill_from_url() {
+    use crate::commands::Command;
+    let base = http_server("line one\r\nline two\n", 4);
+    let d = project("fillurl", &[("a.txt", "old text\n"), ("empty.txt", "")]);
+    let mut h = harness(&d);
+    let fill = |h: &mut Harness<'static, Gui>, url: &str| {
+        h.state_mut().app.run(Command::FillFromUrl);
+        steps(h, 1);
+        assert!(matches!(h.state().app.modal, Some(Modal::Prompt(_))));
+        typ(h, url);
+        press(h, Modifiers::NONE, Key::Enter);
+    };
+    let lines = |h: &Harness<'static, Gui>| h.state().app.buf().unwrap().lines.clone();
+    // An empty file is filled straight away (CRLF becomes the file's line breaks).
+    h.state_mut().app.open_file(&d.join("empty.txt"), true);
+    steps(&mut h, 2);
+    fill(&mut h, &format!("{base}/ok"));
+    assert!(wait(&mut h, 5, |g| g.app.buf().unwrap().lines[0] == "line one"));
+    assert_eq!(lines(&h), vec!["line one", "line two", ""]);
+    assert!(h.state().app.buf().unwrap().modified);
+    // A file with text asks first; no keeps it.
+    h.state_mut().app.open_file(&d.join("a.txt"), true);
+    steps(&mut h, 2);
+    fill(&mut h, &format!("{base}/ok"));
+    match &h.state().app.modal {
+        Some(Modal::Confirm(c)) => assert!(c.message.starts_with("a.txt isn't empty."), "{}", c.message),
+        _ => panic!("expected a confirmation"),
+    }
+    typ(&mut h, "n");
+    assert!(h.state().app.modal.is_none());
+    steps(&mut h, 5);
+    assert_eq!(lines(&h), vec!["old text", ""]);
+    // Yes replaces it, as one undo step.
+    fill(&mut h, &format!("{base}/ok"));
+    typ(&mut h, "y");
+    assert!(wait(&mut h, 5, |g| g.app.buf().unwrap().lines[0] == "line one"));
+    h.state_mut().app.run(Command::Undo);
+    assert_eq!(lines(&h), vec!["old text", ""]);
+    // An HTTP error leaves the file alone and says so.
+    fill(&mut h, &format!("{base}/missing"));
+    typ(&mut h, "y");
+    assert!(wait(&mut h, 5, |g| g
+        .app
+        .status_message()
+        .is_some_and(|m| m.starts_with("Fill From URL failed") && m.contains("404"))));
+    assert_eq!(lines(&h), vec!["old text", ""]);
+}
+
+#[test]
+fn goto_anything_sees_files_created_outside() {
+    let d = project("gotonew", &[("a.txt", "hi\n")]);
+    let mut h = harness(&d);
+    steps(&mut h, 3);
+    let labels = |h: &mut Harness<'static, Gui>| -> Vec<String> {
+        press(h, CMD, Key::P);
+        assert!(wait(
+            h,
+            5,
+            |g| matches!(&g.app.modal, Some(Modal::Palette(p)) if !p.loading && !p.items.is_empty())
+        ));
+        let l = match &h.state().app.modal {
+            Some(Modal::Palette(p)) => p.items.iter().map(|i| i.label.clone()).collect(),
+            _ => unreachable!(),
+        };
+        press(h, egui::Modifiers::NONE, Key::Escape);
+        l
+    };
+    assert_eq!(labels(&mut h), vec!["a.txt".to_string()]);
+    // Another program creates a file: the folder watcher reports it, and Goto Anything
+    // lists it the next time it opens.
+    let before = h.state().app.tree.disk_events;
+    std::fs::write(d.join("fresh.txt"), "new\n").unwrap();
+    assert!(wait(&mut h, 10, |g| g.app.tree.disk_events != before), "the watcher saw it");
+    assert!(labels(&mut h).contains(&"fresh.txt".to_string()));
+}
+
+#[test]
+fn markdown_preview_follows_links_with_breadcrumbs() {
+    use crate::commands::Command;
+    use egui_kittest::kittest::Queryable;
+    let d = project(
+        "mdlinks",
+        &[
+            ("README.md", "# Home\n\nSee the [guide](docs/guide.md).\n"),
+            (
+                "docs/guide.md",
+                "# Guide\n\nRead the [api](api.md), go [home](../README.md), visit [site](https://example.com) or [gone](nope.md).\n",
+            ),
+            ("docs/api.md", "# API Reference\n"),
+        ],
+    );
+    let mut h = harness(&d);
+    h.state_mut().app.open_file(&d.join("README.md"), true);
+    steps(&mut h, 2);
+    h.state_mut().app.run(Command::MarkdownPreview);
+    steps(&mut h, 3);
+    let pid = h.state().app.buffers[h.state().app.cur].id;
+    let preview = |h: &Harness<'static, Gui>| {
+        let i = h.state().app.buf_index_of(pid).unwrap();
+        h.state().app.buffers[i].preview.clone().unwrap()
+    };
+    let click = |h: &mut Harness<'static, Gui>, label: &str| {
+        h.get_by_label(label).click();
+        steps(h, 3);
+    };
+    // A link to another Markdown file opens it in the preview, with breadcrumbs.
+    click(&mut h, "guide");
+    let p = preview(&h);
+    assert_eq!(p.path.as_deref(), Some(d.join("docs/guide.md").as_path()));
+    assert_eq!(p.trail, vec![d.join("README.md")]);
+    let i = h.state().app.buf_index_of(pid).unwrap();
+    assert_eq!(h.state().app.buffers[i].title.as_deref(), Some("Preview guide.md"));
+    assert!(h.query_by_label("Guide").is_some());
+    click(&mut h, "api");
+    assert_eq!(preview(&h).trail, vec![d.join("README.md"), d.join("docs/guide.md")]);
+    assert!(h.query_by_label("API Reference").is_some());
+    shot(&mut h, "markdown_preview_breadcrumbs");
+    // A breadcrumb goes back to that file, dropping what came after it.
+    click(&mut h, "docs/guide.md");
+    assert_eq!(preview(&h).trail, vec![d.join("README.md")]);
+    assert!(h.query_by_label("Guide").is_some());
+    // Web links still go to the browser; a missing file says so.
+    h.get_by_label("site").click();
+    h.step();
+    let urls: Vec<String> = h
+        .output()
+        .platform_output
+        .commands
+        .iter()
+        .filter_map(|c| match c {
+            egui::OutputCommand::OpenUrl(u) => Some(u.url.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(urls, vec!["https://example.com".to_string()]);
+    steps(&mut h, 2);
+    click(&mut h, "gone");
+    assert!(h.state().app.status_message().is_some_and(|m| m.starts_with("No such file:")));
+    assert_eq!(preview(&h).path.as_deref(), Some(d.join("docs/guide.md").as_path()));
+    // A link back to the start adds to the trail (it's the way you went).
+    click(&mut h, "home");
+    let p = preview(&h);
+    assert_eq!(p.path.as_deref(), Some(d.join("README.md").as_path()));
+    assert_eq!(p.trail, vec![d.join("README.md"), d.join("docs/guide.md")]);
+    // An anchor scrolls to its heading, and nothing goes to the browser.
+    let filler: String = (0..80).map(|n| format!("Line {n}\n\n")).collect();
+    std::fs::write(d.join("docs/long.md"), format!("[jump](#far-away)\n\n{filler}## Far away\n\n{filler}")).unwrap();
+    h.state_mut().app.markdown_preview_follow(pid, d.join("docs/long.md"));
+    steps(&mut h, 3);
+    let y0 = h.get_by_label("Far away").rect().top();
+    h.get_by_label("jump").click();
+    h.step();
+    assert!(!h.output().platform_output.commands.iter().any(|c| matches!(c, egui::OutputCommand::OpenUrl(_))));
+    steps(&mut h, 4);
+    let y1 = h.get_by_label("Far away").rect().top();
+    assert!(y1 < 400.0 && y1 < y0, "scrolled to the heading: {y0} -> {y1}");
+    // A link to a heading in another file opens it scrolled there.
+    std::fs::write(d.join("docs/to.md"), "[to far](long.md#far-away)\n").unwrap();
+    h.state_mut().app.markdown_preview_follow(pid, d.join("docs/to.md"));
+    steps(&mut h, 3);
+    click(&mut h, "to far");
+    steps(&mut h, 3);
+    assert_eq!(preview(&h).path.as_deref(), Some(d.join("docs/long.md").as_path()));
+    let y2 = h.get_by_label("Far away").rect().top();
+    assert!(y2 < 400.0, "opened at the heading: {y2}");
+    h.state_mut().app.markdown_preview_back(pid, 2);
+    steps(&mut h, 2);
+    // README.md is open in a tab: the preview is linked to it again (live edits).
+    let src = h.state().app.buffers.iter().find(|b| b.path.as_deref() == Some(d.join("README.md").as_path())).unwrap().id;
+    assert_eq!(preview(&h).src, src);
+}
+
+#[test]
+fn markdown_preview() {
+    use crate::commands::Command;
+    use egui_kittest::kittest::Queryable;
+    let d = project(
+        "mdpreview",
+        &[("README.md", "# Big Title\n\nSome *text* and `code`.\n\n- one\n- two\n\n| Key | Command | Notes | Count |\n|-----|:-------:|-------|------:|\n| Cmd+Shift+V | Open Preview | a **tab** | 1 |\n| Cmd+Alt+V | Preview to the Side | next [column](b.md), `much` longer text here | 22 |\n| F1 | Help | none | 333 |\n\nAfter the table.\n"), ("a.txt", "hi\n")],
+    );
+    let mut h = harness(&d);
+    h.state_mut().app.open_file(&d.join("README.md"), true);
+    steps(&mut h, 3);
+    let src = h.state().app.buffers[h.state().app.cur].id;
+    let preview = |h: &Harness<'static, Gui>| {
+        h.state().app.buffers.iter().position(|b| b.preview.as_ref().is_some_and(|p| p.src == src))
+    };
+    // Open Preview: a tab in the same group, titled after the file, rendering it.
+    h.state_mut().app.run(Command::MarkdownPreview);
+    steps(&mut h, 3);
+    let i = preview(&h).expect("a preview tab");
+    assert_eq!(h.state().app.cur, i);
+    assert_eq!(h.state().app.buffers[i].group, 0);
+    assert_eq!(h.state().app.buffers[i].title.as_deref(), Some("Preview README.md"));
+    assert!(h.query_by_label_contains("Big Title").is_some(), "the heading is drawn");
+    // Tables are drawn cell by cell, inline styles and links included.
+    assert!(h.query_by_label("Count").is_some(), "a header cell");
+    assert!(h.query_by_label("Preview to the Side").is_some(), "a body cell");
+    assert!(h.query_by_label("column").is_some(), "a link in a cell");
+    shot(&mut h, "markdown_preview");
+    // Cmd+C copies text selected in the preview (not the tab's empty buffer).
+    let r = h.get_by_label("Big Title").rect();
+    let (from, to) = (r.left_center() + egui::vec2(1.0, 0.0), r.right_center() - egui::vec2(1.0, 0.0));
+    h.event(Event::PointerMoved(from));
+    mouse(&mut h, from, true);
+    for k in 1..=4 {
+        h.event(Event::PointerMoved(from + (to - from) * (k as f32 / 4.0)));
+        steps(&mut h, 1);
+    }
+    mouse(&mut h, to, false);
+    press(&mut h, CMD, Key::C);
+    h.event(Event::Copy);
+    h.step();
+    let copied: Vec<String> = h
+        .output()
+        .platform_output
+        .commands
+        .iter()
+        .filter_map(|c| match c {
+            egui::OutputCommand::CopyText(t) => Some(t.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(copied, vec!["Big Title".to_string()]);
+    assert!(h.state().app.pending_copy.is_none());
+    // Typing and editing commands do nothing there.
+    typ(&mut h, "x");
+    h.state_mut().app.run(Command::Undo);
+    let si = h.state().app.buf_index_of(src).unwrap();
+    assert_eq!(h.state().app.buffers[si].lines[0], "# Big Title");
+    // Again from the preview: back to the file.
+    h.state_mut().app.run(Command::MarkdownPreview);
+    assert_eq!(h.state().app.cur, si);
+    // To the Side: the same preview moves to a new column; the file keeps focus.
+    h.state_mut().app.run(Command::MarkdownPreviewSide);
+    steps(&mut h, 3);
+    let i = preview(&h).unwrap();
+    assert_eq!(h.state().app.buffers.iter().filter(|b| b.preview.is_some()).count(), 1);
+    assert_eq!(h.state().app.layout, 2);
+    assert_eq!(h.state().app.buffers[i].group, 1);
+    assert_eq!(h.state().app.group_shown(1), Some(i));
+    assert_eq!(h.state().app.buffers[h.state().app.cur].id, src);
+    // Edits show up in the preview as they're typed.
+    let si = h.state().app.buf_index_of(src).unwrap();
+    let last = h.state().app.buffers[si].lines.len() - 1;
+    h.state_mut().app.buffers[si].cursor = crate::editor::Pos { line: last, col: 0 };
+    typ(&mut h, "\nFresh paragraph\n");
+    steps(&mut h, 3);
+    assert!(h.query_by_label_contains("Fresh paragraph").is_some(), "the preview follows edits");
+    shot(&mut h, "markdown_preview_side");
+    // Not kept in the session.
+    assert!(h.state().app.capture_workspace().buffers.iter().all(|b| b.path.is_some()));
+    // Closing the file leaves its preview, now showing the file on disk (the unsaved
+    // edit is gone) and following changes made to it there.
+    let si = h.state().app.buf_index_of(src).unwrap();
+    h.state_mut().app.buffers[si].modified = false;
+    h.state_mut().app.set_cur(si);
+    h.state_mut().app.run(Command::CloseBuffer);
+    steps(&mut h, 3);
+    let i = preview(&h).expect("the preview outlives the file's tab");
+    assert_eq!(h.state().app.buffers[i].title.as_deref(), Some("Preview README.md"));
+    assert!(h.query_by_label_contains("Big Title").is_some());
+    assert!(h.query_by_label_contains("Fresh paragraph").is_none());
+    std::fs::write(d.join("README.md"), "# Changed On Disk\n").unwrap();
+    assert!(wait(&mut h, 5, |_| true));
+    steps(&mut h, 2);
+    assert!(h.query_by_label_contains("Changed On Disk").is_some(), "re-read from disk");
+    // Open Preview there reopens the file, and the two are linked again.
+    let pid = h.state().app.buffers[i].id;
+    let pi = h.state().app.buf_index_of(pid).unwrap();
+    h.state_mut().app.set_cur(pi);
+    h.state_mut().app.run(Command::MarkdownPreview);
+    steps(&mut h, 2);
+    let reopened = &h.state().app.buffers[h.state().app.cur];
+    assert_eq!(reopened.path.as_deref(), Some(d.join("README.md").as_path()));
+    let rid = reopened.id;
+    let pi = h.state().app.buf_index_of(pid).unwrap();
+    assert_eq!(h.state().app.buffers[pi].preview.as_ref().unwrap().src, rid);
+    // A file that isn't Markdown has no preview.
+    h.state_mut().app.open_file(&d.join("a.txt"), true);
+    h.state_mut().app.run(Command::MarkdownPreview);
+    assert_eq!(h.state().app.buffers.iter().filter(|b| b.preview.is_some()).count(), 1);
+    assert_eq!(h.state().app.status_message(), Some("Markdown preview is for Markdown files"));
+}

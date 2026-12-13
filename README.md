@@ -452,6 +452,16 @@ the Menu key opens it from the keyboard). The items are data: edit `[context.edi
 every error and warning the language servers reported, file by file, in the bottom
 panel. Up/Down select, Enter jumps to the problem, Cmd+C copies it, Esc hides the list.
 
+## Markdown preview
+
+**Cmd+Shift+V** ("Markdown: Open Preview") shows the current Markdown file rendered, in a
+tab next to it; press it again in the preview to go back to the file. **Cmd+Alt+V**
+("Markdown: Open Preview to the Side") puts the preview in the next column instead, so
+it updates as you type. Both are in the View menu. Closing the file's tab leaves the
+preview open, showing the saved file; select text in it and Cmd+C to copy. Links to
+other Markdown files open in the preview itself (`#heading` links scroll there), and a
+breadcrumb bar shows the files you followed to get there; click one to go back.
+
 ## Console
 
 "View: Show Console" in the command palette (or View → Show Console) shows the app log: status
@@ -474,7 +484,17 @@ from how indentation changes between lines). Click "Spaces: N" / "Tab Size: N" i
 status bar (or View → Indentation…) for Indent Using Spaces / Tabs, Tab Width 1–8,
 Guess Settings From Buffer, and Convert Indentation to Spaces / Tabs (one undo step).
 Choices are remembered per file in the workspace. Indentation guides are drawn at each
-level, with the block around the cursor highlighted (`indent_guides = false` hides them). The current-line highlight is off by default;
+level, with the block around the cursor highlighted (`indent_guides = false` hides them).
+
+Projects with an `.editorconfig` get its indentation (`indent_style`, `indent_size`,
+`tab_width`), line endings (`end_of_line`), the charset of new files, and
+`trim_trailing_whitespace` / `insert_final_newline` on save. Without one, the
+`[editor]` settings `trim_trailing_whitespace` and `insert_final_newline` (both off by
+default) do the same. Undo brings back what saving tidied.
+In a git repository, bars beside the line numbers mark lines added (green) or changed
+(blue) since the last commit, and a red wedge marks deleted ones; **Git: Next Change** /
+**Previous Change** (Goto menu) jump between them (`git_gutter = false` hides them). The
+bracket matching the one at the caret is boxed (`match_brackets = false` turns that off). The current-line highlight is off by default;
 `highlight_current_line = true` turns it on.
 
 If an open file is deleted on disk, its tab and the window title say "(deleted)"; the
@@ -484,6 +504,10 @@ gets your version back), or asks first when you have unsaved edits there; saving
 outside change asks too. Files keep their encoding: a Latin-1, Windows-1252, Shift_JIS or
 UTF-16 file saves back exactly as it was (the status bar shows the encoding; **File:
 Convert to UTF-8** switches it), and saving never leaves a half-written file behind.
+
+**File: Fill From URL…** in the command palette replaces the current file's text with what
+a URL returns (a GET request). If the file isn't empty it asks first; Undo brings the old
+text back.
 **File → New Window** (Cmd+Shift+N, or `farsub --empty`) opens a
 clean window with no folder or session.
 

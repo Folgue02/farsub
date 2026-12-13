@@ -301,7 +301,15 @@ impl App {
         {
             self.hint_grammar(l);
         }
+        let ec = crate::editorconfig::Rules::for_file(&path);
         let b = &mut self.buffers[i];
+        // A file that isn't on disk yet starts in .editorconfig's charset.
+        if let Some(cs) = ec.charset
+            && !path.exists()
+        {
+            b.encoding = cs;
+        }
+        b.ec = ec;
         b.set_path(path);
         b.apply_language(lang.as_ref(), &self.config.editor);
         b.hl.reset(syntax, grammar);

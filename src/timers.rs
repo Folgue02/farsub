@@ -571,100 +571,39 @@ fn alert(title: &str, body: &str) {
     }
 }
 
-#[cfg(not(test))]
-fn spawn(cmd: &str, args: &[&str]) -> bool {
-    use std::process::{Command, Stdio};
-    let mut c = Command::new(cmd);
-    c.args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    crate::proc::hidden(&mut c);
-    match c.spawn() {
-        Ok(mut child) => {
-            // Reap it so it doesn't linger as a zombie.
-            std::thread::spawn(move || child.wait());
-            true
-        }
-        Err(_) => false,
-    }
-}
-
+/// The system notification, through each OS's own notification service. It carries the
+/// sound on macOS and Windows; Linux plays one separately (see [`sound`]).
 #[cfg(not(test))]
 fn notify(title: &str, body: &str) {
+    let mut n = notify_rust::Notification::new();
+    n.summary(title).body(body).appname("FarSub");
     #[cfg(target_os = "macos")]
     {
-        let q = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"");
-        let script = format!(
-            "display notification \"{}\" with title \"farsub\" subtitle \"{}\"",
-            q(body),
-            q(title)
-        );
-        spawn("osascript", &["-e", &script]);
+        // The legacy notification API posts as an installed app, picked once per process.
+        // Script Editor's notifications are allowed out of the box; Terminal's are often
+        // muted, and borrowing FarSub's own id fails outside a signed, registered bundle.
+        static APP: std::sync::Once = std::sync::Once::new();
+        APP.call_once(|| {
+            if let Err(e) = notify_rust::set_application("com.apple.ScriptEditor2") {
+                crate::log::info("timers", format!("notification sender not set: {e}"));
+            }
+        });
+        n.sound_name("Glass");
     }
     #[cfg(windows)]
     {
-        let q = |s: &str| s.replace('\'', "''").replace(['<', '>', '&'], " ");
-        let script = format!(
-            "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] > $null; \
-             $x = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02); \
-             $t = $x.GetElementsByTagName('text'); \
-             $t.Item(0).AppendChild($x.CreateTextNode('{}')) > $null; \
-             $t.Item(1).AppendChild($x.CreateTextNode('{}')) > $null; \
-             [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('{{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}}\\WindowsPowerShell\\v1.0\\powershell.exe').Show([Windows.UI.Notifications.ToastNotification]::new($x))",
-            q(title),
-            q(body)
-        );
-        spawn(
-            "powershell",
-            &["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", &script],
-        );
+        // Without an installer FarSub has no registered app id, so toasts go out under
+        // PowerShell's (notify-rust's default); Windows drops toasts from unknown ids.
+        n.sound_name("Alarm");
     }
-    #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        if !spawn("notify-send", &["-a", "farsub", title, body]) {
-            spawn(
-                "gdbus",
-                &[
-                    "call",
-                    "--session",
-                    "--dest=org.freedesktop.Notifications",
-                    "--object-path=/org/freedesktop/Notifications",
-                    "--method=org.freedesktop.Notifications.Notify",
-                    "farsub",
-                    "0",
-                    "",
-                    title,
-                    body,
-                    "[]",
-                    "{}",
-                    "-1",
-                ],
-            );
-        }
+    if let Err(e) = n.show() {
+        crate::log::info("timers", format!("notification failed: {e}"));
     }
 }
 
+/// The alert sound where the notification doesn't carry one.
 #[cfg(not(test))]
 fn sound() {
-    #[cfg(target_os = "macos")]
-    {
-        spawn("afplay", &["/System/Library/Sounds/Glass.aiff"]);
-    }
-    #[cfg(windows)]
-    {
-        spawn(
-            "powershell",
-            &[
-                "-NoProfile",
-                "-NonInteractive",
-                "-WindowStyle",
-                "Hidden",
-                "-Command",
-                "(New-Object Media.SoundPlayer \"$env:WINDIR\\Media\\Alarm01.wav\").PlaySync()",
-            ],
-        );
-    }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
         let f = "/usr/share/sounds/freedesktop/stereo/alarm-clock-elapsed.oga";
@@ -674,6 +613,24 @@ fn sound() {
             // Last resort: the terminal bell is all there is.
             print!("\x07");
         }
+    }
+}
+
+#[cfg(all(not(test), unix, not(target_os = "macos")))]
+fn spawn(cmd: &str, args: &[&str]) -> bool {
+    use std::process::{Command, Stdio};
+    let mut c = Command::new(cmd);
+    c.args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    match c.spawn() {
+        Ok(mut child) => {
+            // Reap it so it doesn't linger as a zombie.
+            std::thread::spawn(move || child.wait());
+            true
+        }
+        Err(_) => false,
     }
 }
 

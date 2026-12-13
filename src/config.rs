@@ -49,10 +49,18 @@ pub struct EditorConfig {
     pub indent_guides: bool,
     /// Highlight the line the cursor is on (off by default).
     pub highlight_current_line: bool,
+    /// Mark lines changed since the last git commit in the gutter.
+    pub git_gutter: bool,
+    /// Highlight the bracket matching the one at the cursor.
+    pub match_brackets: bool,
     /// Enter on a line holding only indentation empties it.
     pub trim_automatic_white_space: bool,
     /// Format with the language server before saving (Cmd+S).
     pub format_on_save: bool,
+    /// Remove spaces and tabs at line ends when saving (`.editorconfig` can override).
+    pub trim_trailing_whitespace: bool,
+    /// End the file with a line break when saving (`.editorconfig` can override).
+    pub insert_final_newline: bool,
     /// Wrap long lines at the pane width (View: Toggle Word Wrap changes it per file).
     pub word_wrap: bool,
     /// Shell for the terminal panel: a program name or path (default: $SHELL; on
@@ -106,8 +114,12 @@ impl Default for EditorConfig {
             reveal_opened_file: true,
             indent_guides: true,
             highlight_current_line: false,
+            git_gutter: true,
+            match_brackets: true,
             trim_automatic_white_space: true,
             format_on_save: false,
+            trim_trailing_whitespace: false,
+            insert_final_newline: false,
             word_wrap: true,
             terminal_shell: None,
             auto_install: true,
@@ -1046,10 +1058,18 @@ animations = true
 reveal_opened_file = true
 indent_guides = true
 highlight_current_line = false
+# Marks for lines added, changed or deleted since the last git commit, beside the line numbers.
+git_gutter = true
+# Highlight the bracket matching the one at the cursor.
+match_brackets = true
 # Pressing Enter on a line that holds only indentation leaves it empty (no trailing spaces).
 trim_automatic_white_space = true
 # Format the file with its language server when saving it.
 format_on_save = false
+# When saving: remove spaces and tabs at the ends of lines, and end the file with a line
+# break. A project's .editorconfig (trim_trailing_whitespace, insert_final_newline) wins.
+trim_trailing_whitespace = false
+insert_final_newline = false
 # Wrap long lines at the pane width; View › Word Wrap (Alt+Z) toggles it per file.
 word_wrap = true
 # Shell for the terminal panel, a program name or path. Default: $SHELL; on Windows

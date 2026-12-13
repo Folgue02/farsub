@@ -240,6 +240,21 @@ pub fn guess_indent(lines: &[String]) -> Option<Indent> {
     Some(Indent::Spaces(if deltas[best] == 0 { 4 } else { best }))
 }
 
+/// What a Markdown preview tab renders: the file's tab while it's open (live, unsaved
+/// edits included), else the file on disk.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Preview {
+    /// The id of the file's buffer (possibly closed since).
+    pub src: usize,
+    /// The file (None for an unsaved new file).
+    pub path: Option<PathBuf>,
+    /// The files whose links led here, first to last (the breadcrumbs).
+    pub trail: Vec<PathBuf>,
+}
+
+/// `Preview::src` when the file shown isn't open in a tab.
+pub const NO_SOURCE: usize = usize::MAX;
+
 pub struct Buffer {
     pub id: usize,
     pub path: Option<PathBuf>,
@@ -295,6 +310,10 @@ pub struct Buffer {
     pub term: Option<usize>,
     /// The pomodoro tab (the timer drawn large, with its controls).
     pub pomodoro: bool,
+    /// A Markdown preview tab: the file it renders.
+    pub preview: Option<Preview>,
+    /// What `.editorconfig` says about this file (read when it gets its path).
+    pub ec: crate::editorconfig::Rules,
     /// With word wrap: which visual row of the `scroll_y` line is at the top.
     pub scroll_row: usize,
     /// Pixels the top row is scrolled past (smooth scrolling between whole rows).
@@ -376,6 +395,8 @@ impl Buffer {
             pinned: false,
             term: None,
             pomodoro: false,
+            preview: None,
+            ec: Default::default(),
             scroll_row: 0,
             scroll_px: 0.0,
             want_vx: None,
@@ -399,9 +420,9 @@ impl Buffer {
         }
     }
 
-    /// A tab that isn't text: a terminal or the pomodoro.
+    /// A tab that isn't text: a terminal, the pomodoro or a Markdown preview.
     pub fn is_view(&self) -> bool {
-        self.term.is_some() || self.pomodoro
+        self.term.is_some() || self.pomodoro || self.preview.is_some()
     }
 
     pub fn name(&self) -> String {
@@ -435,6 +456,41 @@ impl Buffer {
         self.modified = false;
         self.seal = true;
         Ok(())
+    }
+
+    /// Before saving: remove whitespace at line ends and/or make the file end with a line
+    /// break, as one undo step (nothing when there's nothing to do).
+    pub fn tidy_for_save(&mut self, trim: bool, final_newline: bool) {
+        let mut edits = Vec::new();
+        if trim {
+            for (i, l) in self.lines.iter().enumerate() {
+                let kept = l.trim_end_matches([' ', '\t']);
+                if kept.len() != l.len() {
+                    let from = kept.chars().count();
+                    edits.push((Pos::new(i, from), Pos::new(i, char_len(l)), String::new()));
+                }
+            }
+        }
+        let last = self.lines.len() - 1;
+        let last_kept = if trim {
+            self.lines[last].trim_end_matches([' ', '\t']).len()
+        } else {
+            self.lines[last].len()
+        };
+        // The last line is what follows the final line break: not empty means no final
+        // newline. (An empty file stays empty.)
+        if final_newline && last_kept > 0 {
+            let end = Pos::new(last, char_len(&self.lines[last]));
+            edits.push((end, end, "\n".into()));
+        }
+        if edits.is_empty() {
+            return;
+        }
+        let (cursor, anchor) = (self.cursor, self.anchor);
+        self.apply_edits(edits);
+        // Keep the caret where it was (clamped where its line got shorter).
+        self.cursor = self.clamp(cursor);
+        self.anchor = anchor.map(|a| self.clamp(a));
     }
 
     /// Replace the text with what's on disk now, as one undoable edit: only the part that
@@ -522,6 +578,25 @@ impl Buffer {
         if !self.indent_detected && !self.indent_override {
             let tabs = lang.and_then(|l| l.use_tabs).unwrap_or(editor.use_tabs);
             self.indent_unit = if tabs { "\t".into() } else { " ".repeat(size) };
+        }
+        // .editorconfig wins over what the text suggests and the language's defaults (but
+        // not over a choice made in the Indentation menu).
+        if !self.indent_override {
+            let ec = &self.ec;
+            if let Some(w) = ec.tab_width {
+                self.tab_size = w;
+            }
+            let tabs = ec.tabs.unwrap_or(self.indent_unit == "\t");
+            if tabs {
+                if ec.tabs.is_some() {
+                    self.indent_unit = "\t".into();
+                }
+            } else if let Some(n) = ec.indent_size.or(ec.tabs.map(|_| self.tab_size)) {
+                self.indent_unit = " ".repeat(n);
+                if ec.tab_width.is_none() {
+                    self.tab_size = n;
+                }
+            }
         }
     }
 

@@ -522,6 +522,14 @@ pub struct HlCache {
 }
 
 impl HlCache {
+    /// The syntax tree, if there is one and it matches the text (not mid-parse).
+    pub fn current_tree(&self) -> Option<&Tree> {
+        if self.dirty || self.parsing || self.using_fallback {
+            return None;
+        }
+        self.tree.as_ref()
+    }
+
     pub fn new(syntax: String) -> Self {
         HlCache {
             syntax,

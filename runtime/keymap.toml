@@ -542,6 +542,14 @@ command = "toggle_terminal"
 keys = "Cmd+Shift+M"
 command = "toggle_problems"
 
+# Markdown preview: in a tab (again to go back to the file), or in the next column.
+[[keys]]
+keys = "Cmd+Shift+V"
+command = "markdown_preview"
+[[keys]]
+keys = "Cmd+Alt+V"
+command = "markdown_preview_side"
+
 [[keys]]
 keys = "Ctrl+Shift+`"
 command = "new_terminal"

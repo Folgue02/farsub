@@ -180,6 +180,8 @@ impl App {
             }
             let in_term = self.active_terminal().is_some();
             let in_pomodoro = self.focus == Focus::Editor && self.buf().is_some_and(|b| b.pomodoro);
+            let in_preview =
+                self.focus == Focus::Editor && self.buf().is_some_and(|b| b.preview.is_some());
             match &mut self.modal {
                 Some(Modal::Servers(_)) => self.servers_char(c),
                 Some(Modal::LspInfo(_)) => self.lsp_info_char(c),
@@ -213,6 +215,8 @@ impl App {
                 }
                 None if self.focus == Focus::Sidebar && self.sidebar_visible => self.tree_char(c),
                 None if in_pomodoro => self.pomodoro_char(c),
+                // A Markdown preview takes no typing.
+                None if in_preview => {}
                 // The Problems list takes no typing.
                 None if self.focus == Focus::Problems => {}
                 None => self.editor_text(c),
@@ -492,6 +496,8 @@ impl App {
             AppEvent::Menu(id) => self.on_menu_command(&id),
             AppEvent::Disk(states) => self.on_disk_states(states),
             AppEvent::WakaTime(ev) => self.on_wakatime_event(ev),
+            AppEvent::Fetched(id, url, r) => self.on_fetched(id, url, r),
+            AppEvent::GitBase(path, lines) => self.on_git_base(path, lines),
             AppEvent::Files(root, list) => {
                 self.indexing.remove(&root);
                 self.files.insert(root, list);

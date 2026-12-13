@@ -92,8 +92,84 @@ pub fn load(family: &str) -> Option<(Vec<u8>, u32)> {
     })?
 }
 
+/// A font for symbols the built-in one lacks: the bundled codicons, with their copy and
+/// check icons as 🗐 and ✔ (what the Markdown preview's code blocks draw their copy
+/// button with). A fallback after the other fonts, so it only draws those two.
+pub fn symbols() -> &'static [u8] {
+    static FONT: OnceLock<Vec<u8>> = OnceLock::new();
+    FONT.get_or_init(|| {
+        let codicons = include_bytes!("../runtime/fonts/codicon.ttf");
+        // Glyph ids of codicon's "copy" (U+EBCC) and "check" (U+EAB2).
+        let face = ttf_parser::Face::parse(codicons, 0).ok();
+        let gid = |c: char| face.as_ref().and_then(|f| f.glyph_index(c)).map(|g| g.0);
+        let map: Vec<(char, u16)> = [('\u{2714}', '\u{EAB2}'), ('\u{1F5D0}', '\u{EBCC}')]
+            .into_iter()
+            .filter_map(|(to, from)| Some((to, gid(from)?)))
+            .collect();
+        with_cmap(codicons, &map).unwrap_or_default()
+    })
+}
+
+/// `font` (a TrueType file) with its character map replaced by `map` (characters in
+/// increasing order → glyph ids): every other table is kept as it is.
+fn with_cmap(font: &[u8], map: &[(char, u16)]) -> Option<Vec<u8>> {
+    let u16_at = |b: &[u8], i: usize| Some(u16::from_be_bytes(b.get(i..i + 2)?.try_into().ok()?));
+    let u32_at = |b: &[u8], i: usize| Some(u32::from_be_bytes(b.get(i..i + 4)?.try_into().ok()?));
+    let n = u16_at(font, 4)? as usize;
+    // One format 12 subtable (Windows, full Unicode), a group per character.
+    let mut cmap = vec![];
+    cmap.extend(0u16.to_be_bytes()); // version
+    cmap.extend(1u16.to_be_bytes()); // subtables
+    cmap.extend(3u16.to_be_bytes());
+    cmap.extend(10u16.to_be_bytes());
+    cmap.extend(12u32.to_be_bytes()); // offset
+    cmap.extend(12u16.to_be_bytes()); // format
+    cmap.extend(0u16.to_be_bytes());
+    cmap.extend((16 + 12 * map.len() as u32).to_be_bytes());
+    cmap.extend(0u32.to_be_bytes()); // language
+    cmap.extend((map.len() as u32).to_be_bytes());
+    for &(c, g) in map {
+        cmap.extend((c as u32).to_be_bytes());
+        cmap.extend((c as u32).to_be_bytes());
+        cmap.extend((g as u32).to_be_bytes());
+    }
+    let mut tables = vec![];
+    for i in 0..n {
+        let rec = 12 + 16 * i;
+        let tag: [u8; 4] = font.get(rec..rec + 4)?.try_into().ok()?;
+        let (off, len) = (u32_at(font, rec + 8)? as usize, u32_at(font, rec + 12)? as usize);
+        let data = if &tag == b"cmap" { cmap.clone() } else { font.get(off..off + len)?.to_vec() };
+        tables.push((tag, data));
+    }
+    let mut out = font.get(..12)?.to_vec();
+    let mut body = vec![];
+    let start = 12 + 16 * n;
+    for (tag, data) in &tables {
+        let mut padded = data.clone();
+        padded.resize(data.len().div_ceil(4) * 4, 0);
+        let sum = (padded.chunks(4))
+            .fold(0u32, |s, w| s.wrapping_add(u32::from_be_bytes(w.try_into().unwrap())));
+        out.extend(tag);
+        out.extend(sum.to_be_bytes());
+        out.extend(((start + body.len()) as u32).to_be_bytes());
+        out.extend((data.len() as u32).to_be_bytes());
+        body.extend(padded);
+    }
+    out.extend(body);
+    Some(out)
+}
+
 #[cfg(test)]
 mod tests {
+    /// The symbols font maps 🗐 and ✔ to codicon's copy and check icons, and egui loads it.
+    #[test]
+    fn symbols_font_has_the_copy_and_check_icons() {
+        let f = ttf_parser::Face::parse(super::symbols(), 0).expect("parses");
+        assert!(f.glyph_index('\u{1F5D0}').is_some());
+        assert!(f.glyph_index('\u{2714}').is_some());
+        assert!(f.glyph_index('a').is_none(), "only those two");
+    }
+
     /// Every installed family loads into egui and draws text without panicking (what
     /// previewing fonts in Select Font does). Slow: scans and loads every font.
     #[test]

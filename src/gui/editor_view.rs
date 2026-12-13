@@ -177,6 +177,10 @@ impl Gui {
             self.draw_pomodoro_tab(ui, p, r, c, g);
             return None;
         }
+        if self.app.buffers[cur].preview.is_some() {
+            self.draw_markdown_preview(ui, p, r, c, g, cur);
+            return None;
+        }
         if let Some(id) = self.app.buffers[cur].term {
             // A terminal tab: the terminal fills the editor area.
             p.rect_filled(r, 0.0, terminal_bg(c));
@@ -206,10 +210,18 @@ impl Gui {
         let wrap_on = self.app.buffers[cur]
             .word_wrap
             .unwrap_or(self.app.config.editor.word_wrap);
+        let git_hunks = self.app.git_hunks(self.app.buffers[cur].id).unwrap_or_default();
+        let git_cols = (
+            self.app.syn.editor_color("git_added").unwrap_or(Color32::from_rgb(0x6A, 0xB0, 0x5C)),
+            self.app.syn.editor_color("git_modified").unwrap_or(Color32::from_rgb(0x4E, 0x94, 0xCE)),
+            self.app.syn.editor_color("git_deleted").unwrap_or(c.err),
+        );
         let b: &mut Buffer = &mut self.app.buffers[cur];
         TAB.with(|t| t.set(b.tab_size));
         let guides = self.app.config.editor.indent_guides;
         let line_highlight = self.app.config.editor.highlight_current_line;
+        let match_brackets = self.app.config.editor.match_brackets;
+        let bracket_col = self.app.syn.editor_color("bracket_match").unwrap_or(mix(c.bg, c.fg, 0.55));
         let guide_col = self.app.syn.guide().unwrap_or(mix(c.bg, c.fg, 0.12));
         let active_guide_col = self.app.syn.active_guide().unwrap_or(mix(c.bg, c.fg, 0.32));
 
@@ -561,6 +573,10 @@ impl Gui {
             .filter(|s| s.is_empty())
             .map(|s| s.cursor.line)
             .collect();
+        // The bracket at the cursor and its partner (one caret, nothing selected).
+        let bracket_pair = (match_brackets && b.anchor.is_none() && b.extra.is_empty())
+            .then(|| crate::brackets::matching(b))
+            .flatten();
         let clip = p.with_clip_rect(r);
         let text_clip = p.with_clip_rect(Rect::from_min_max(
             Pos2::new(text_left - 2.0, r.top()),
@@ -640,6 +656,43 @@ impl Gui {
                 };
                 clip.circle_filled(Pos2::new(r.left() + cw * 0.8, y + lh / 2.0), 3.0, col);
             }
+            // Git: a bar beside the number for added / changed lines (on each of their
+            // rows), a wedge at the top edge of the line after deleted ones.
+            {
+                use crate::git::Kind;
+                let bx = text_left - cw * 0.95;
+                let last = b.lines.len() - 1;
+                for h in git_hunks.iter() {
+                    match h.kind {
+                        Kind::Added | Kind::Modified if h.start <= ln && ln < h.end => {
+                            let col = if h.kind == Kind::Added { git_cols.0 } else { git_cols.1 };
+                            clip.rect_filled(
+                                Rect::from_min_size(Pos2::new(bx, y), Vec2::new(3.0, lh)),
+                                0.0,
+                                col,
+                            );
+                        }
+                        // Deleted at the very end: on the last line's bottom edge.
+                        Kind::Deleted
+                            if row.first && h.start == ln
+                                || row.last && ln == last && h.start > last =>
+                        {
+                            let ey = if h.start > last { y + lh } else { y };
+                            let s = (lh * 0.3).max(4.0);
+                            clip.add(egui::Shape::convex_polygon(
+                                vec![
+                                    Pos2::new(bx - 1.0, ey - s / 2.0),
+                                    Pos2::new(bx + s * 0.8, ey),
+                                    Pos2::new(bx - 1.0, ey + s / 2.0),
+                                ],
+                                git_cols.2,
+                                Stroke::NONE,
+                            ));
+                        }
+                        _ => {}
+                    }
+                }
+            }
             if row.first {
                 clip.text(
                     Pos2::new(text_left - cw * 1.5, y + lh / 2.0),
@@ -671,6 +724,15 @@ impl Gui {
                         2.0,
                         c.sel,
                     );
+                }
+            }
+            // Matching brackets: both boxed.
+            for at in bracket_pair.iter().flat_map(|(a, z)| [*a, *z]).filter(|p| p.line == ln) {
+                let dc = display_col(line, at.col);
+                if dc >= rs && dc < re {
+                    let br = Rect::from_min_max(Pos2::new(xr(dc), y + 1.0), Pos2::new(xr(dc + 1), y + lh - 1.0));
+                    text_clip.rect_filled(br, 2.0, mix(c.bg, bracket_col, 0.25));
+                    text_clip.rect_stroke(br, 2.0, Stroke::new(1.0, bracket_col), StrokeKind::Inside);
                 }
             }
             // Search matches.

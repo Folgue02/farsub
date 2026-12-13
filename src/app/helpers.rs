@@ -261,6 +261,9 @@ pub(super) fn needs_buffer(cmd: Command) -> bool {
     matches!(
         cmd,
         Save | SaveAs
+            | FillFromUrl
+            | GitNextChange
+            | GitPrevChange
             | CloseBuffer
             | Undo
             | Redo

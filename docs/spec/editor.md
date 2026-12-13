@@ -67,8 +67,42 @@
   indentation change between lines; a file indented with N spaces gets tab width N). The
   Indentation menu offers spaces/tabs, tab width 1–8, guess from buffer, convert to
   spaces/tabs (one undo step). Manual choices are remembered per file in the workspace.
+- **`.editorconfig`** (decided 2026-12-12; read with the `ec4rs` crate, which follows the
+  EditorConfig spec: files found walking up from the file, `root = true`, globs, the
+  nearer file winning). Read when a file is opened or gets a new name (Save As), and for
+  every open file when a `.editorconfig` is saved in FarSub (edited elsewhere: files
+  opened afterwards). Keys:
+  - `indent_style`, `indent_size`, `tab_width`: win over detection and the language's
+    defaults; a choice from the Indentation menu still wins over them.
+  - `end_of_line` (`lf`, `crlf`): the line breaks written on save (`cr` is ignored).
+  - `charset`: the encoding of a file that doesn't exist yet. A file on disk keeps the
+    encoding it's in (it's never converted silently).
+  - `trim_trailing_whitespace`, `insert_final_newline`: see saving below.
+  - `max_line_length` and others are ignored.
+- **Tidying on save**: `trim_trailing_whitespace` removes spaces and tabs at line ends,
+  `insert_final_newline` ends a non-empty file with a line break. Both off by default in
+  `[editor]`; `.editorconfig` wins for the files it covers. Done as one undoable edit just
+  before writing (after format on save), keeping the caret where it was.
 - Indentation guides at every level; the block around the cursor is highlighted.
   `indent_guides = false` disables them.
+- **Git change marks** (decided 2026-12-12), beside the line numbers: a green bar for
+  lines added since the last commit (HEAD), a blue bar for changed lines, a red wedge
+  between lines where committed ones were deleted. They follow typing (unsaved edits
+  count). The committed text is read with `git show HEAD:./<file>` in the background for
+  the files on screen, and read again when the folder watcher reports changes (a save, a
+  commit, a checkout), at most once a second. Untracked files and files outside a
+  repository have none; a file added to the index but never committed is all green.
+  **Git: Next Change / Previous Change** (Goto menu, command palette; no default keys)
+  move to the next / previous changed run, wrapping around, and say "Change 2 of 5".
+  `git_gutter = false` turns it off. Theme colors: `git_added`, `git_modified`,
+  `git_deleted`.
+- **Matching brackets** (decided 2026-12-12): with one caret and nothing selected, a
+  `(`, `[` or `{` (or its closing one) right after the caret, else right before it, and
+  its partner are boxed. With a tree-sitter grammar, pairs come from the syntax tree, so a
+  bracket inside a string or comment pairs with nothing and doesn't throw others off;
+  otherwise (and in grammars that keep brackets inside bigger tokens) brackets are counted.
+  An unmatched bracket shows nothing. `match_brackets = false` turns it off. Theme color:
+  `bracket_match`.
 - Caret: width = 1 + `caret_extra_width`; it reaches
   `caret_extra_top` px above and `caret_extra_bottom` px below the line. Defaults 1.5 / 1 /
   1: a little thicker than a hairline and a little taller than the line.
@@ -110,6 +144,12 @@
   change; "n" keeps the edits. Saving over a file that changed since it was read asks
   "Overwrite it with this version?" first. Touching a file without changing its text does
   nothing. "File: Revert File" reloads from disk on demand (undoable).
+- **File: Fill From URL…** (command palette; decided 2026-12-11) asks for a URL (no
+  scheme means https), sends a GET request in the background and replaces the current
+  file's text with the response, as one undoable edit (the file is left unsaved). A file
+  that isn't empty asks first: "<name> isn't empty. Replace its contents with <url>?
+  (y/n)". HTTP errors, responses over 50 MB and binary responses leave the file alone and
+  say why in the status bar. Not in read-only files or view tabs.
 - **Encodings** (decided 2026-11-14): files open in their own encoding and save back in it,
   byte for byte. A byte-order mark wins (UTF-8, UTF-16 LE/BE; the BOM is kept); valid UTF-8
   is UTF-8; anything else is guessed with `chardetng` (Firefox's detector: Windows-1252 /

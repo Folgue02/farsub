@@ -47,6 +47,9 @@ pub struct Tree {
     loading: HashSet<PathBuf>,
     /// Bumped when listings are thrown away (refresh), so late ones are ignored.
     generation: u64,
+    /// Bumped on every refresh and every batch of changes the folder watcher reports,
+    /// shown folders or not (Goto Anything re-indexes when it moves).
+    pub disk_events: u64,
     listed_tx: Sender<Listing>,
     listed_rx: Receiver<Listing>,
     /// A `reveal` waiting for a folder on the way to be listed.
@@ -93,6 +96,7 @@ impl Tree {
             stale: HashMap::new(),
             loading: HashSet::new(),
             generation: 0,
+            disk_events: 0,
             listed_tx,
             listed_rx,
             reveal_pending: None,
@@ -225,6 +229,9 @@ impl Tree {
             self.store(r);
         }
         let changed: Vec<PathBuf> = self.watch.as_ref().map_or(vec![], |w| w.changed());
+        if !changed.is_empty() {
+            self.disk_events += 1;
+        }
         if !changed.is_empty() && self.disk_changed(&changed) {
             got = true;
         }
@@ -376,6 +383,7 @@ impl Tree {
     /// Folders that turn out to be gone close when their listing fails (no check per
     /// open folder here, which would wait on a slow drive).
     pub fn refresh(&mut self) {
+        self.disk_events += 1;
         self.anims.clear();
         let old = std::mem::take(&mut self.cache);
         self.forget_listings();

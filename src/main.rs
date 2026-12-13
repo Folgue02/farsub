@@ -6,16 +6,19 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod app;
+mod brackets;
 mod cli;
 mod commands;
 mod config;
 mod editor;
+mod editorconfig;
 mod encoding;
 mod fallback;
 mod fileops;
 mod fonts;
 mod grammar_install;
 mod grammars;
+mod git;
 mod gui;
 mod highlight;
 mod instance;

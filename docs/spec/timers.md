@@ -42,10 +42,17 @@ widens to show its time when used. They're hidden when the strip is too narrow
   in the dialog for next time); a daily one is set for the next day.
 - **Alerts** when a phase ends or the alarm rings: the segment flashes (until clicked),
   plus a system notification and a sound, sent from a background thread so they arrive
-  while the window is minimized. Done with what each OS ships: macOS `osascript` and
-  `afplay` (Glass); Windows PowerShell toast and `Alarm01.wav`; Linux `notify-send` (or
-  `gdbus` to the notification service) and `canberra-gtk-play` / `paplay` (else the
-  terminal bell).
+  while the window is minimized. Native notifications through the `notify-rust` crate
+  (decided 2026-12-05, replacing `osascript`, PowerShell and `notify-send`):
+  - macOS: the system notification center, with the Glass sound, posted as Script Editor
+    (as `osascript` did). Posting as Terminal was tried and dropped: macOS often keeps
+    Terminal's notifications muted, so alerts silently vanished. Showing FarSub as the
+    sender needs the newer notification API from a signed, registered FarSub.app.
+  - Windows: a toast with the Alarm sound, called directly (no PowerShell process). It
+    still shows "Windows PowerShell" as the sender, because FarSub ships as a zip with no
+    registered app id; an installer that registers one would let it show FarSub.
+  - Linux: the freedesktop notification service over D-Bus (app name FarSub); the sound
+    is `canberra-gtk-play` / `paplay`, else the terminal bell.
 - **Persistence**: `timers.toml` in the data folder holds the settings, a running
   pomodoro (its end time) and the alarm, so they survive restarts and keep going by the
   wall clock. A phase that ended or an alarm that rang while FarSub was closed alerts on

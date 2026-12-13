@@ -51,6 +51,7 @@ impl App {
                 }
             }
             ConfirmKind::Reload(id) => self.reload_buffer(id),
+            ConfirmKind::FillFromUrl(id, url) => self.fetch_url(id, url),
             ConfirmKind::Overwrite(id) => {
                 if let Some(i) = self.buf_index(id) {
                     // Accept what's on disk now as seen, then save over it.
@@ -324,6 +325,7 @@ impl App {
                 }
             }
             PromptKind::WakaTimeKey => self.wakatime_set_key(&input),
+            PromptKind::FillUrl(id) => self.fill_from_url(id, input),
             PromptKind::PackageUrl => {
                 if input.is_empty() {
                     return;

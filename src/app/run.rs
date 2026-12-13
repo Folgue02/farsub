@@ -28,6 +28,15 @@ impl App {
         if self.buf().is_some_and(|b| b.is_view()) && !works_in_terminal_tab(cmd) {
             return;
         }
+        // A Markdown preview's text is selected and copied by the preview itself (egui's
+        // label selection); the tab's own empty buffer would put a blank line on the
+        // clipboard over it.
+        if self.focus == Focus::Editor
+            && self.buf().is_some_and(|b| b.preview.is_some())
+            && matches!(cmd, Copy | Cut | Paste | SelectAll)
+        {
+            return;
+        }
         match cmd {
             NewWindow => self.open_new_window(),
             ToggleWordWrap => {
@@ -483,6 +492,8 @@ impl App {
             ShowLicenses => self.show_licenses(),
             Pomodoro => self.open_timer_dialog(TimerKind::Pomodoro),
             PomodoroTab => self.open_pomodoro_tab(),
+            MarkdownPreview => self.open_markdown_preview(false),
+            MarkdownPreviewSide => self.open_markdown_preview(true),
             Alarm => self.open_timer_dialog(TimerKind::Alarm),
             ClockSettings => self.open_timer_dialog(TimerKind::Clock),
             PomodoroStartPause => {
@@ -544,6 +555,9 @@ impl App {
                 self.restart_lsp();
                 self.msg("Language servers restarted");
             }
+            FillFromUrl => self.fill_from_url_prompt(),
+            GitNextChange => self.goto_git_change(true),
+            GitPrevChange => self.goto_git_change(false),
             RevertFile => {
                 if let Some(id) = self.buf().filter(|b| b.path.is_some()).map(|b| b.id) {
                     self.reload_buffer(id);

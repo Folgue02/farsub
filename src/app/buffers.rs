@@ -427,7 +427,18 @@ impl App {
             self.format_saving.insert(id);
             return self.msg("Formatting before saving…");
         }
+        let (trim, final_nl) = (
+            self.config.editor.trim_trailing_whitespace,
+            self.config.editor.insert_final_newline,
+        );
         let Some(b) = self.buf_mut() else { return };
+        b.tidy_for_save(
+            b.ec.trim_trailing_whitespace.unwrap_or(trim),
+            b.ec.insert_final_newline.unwrap_or(final_nl),
+        );
+        if let Some(crlf) = b.ec.crlf {
+            b.crlf = crlf;
+        }
         match b.save() {
             Ok(()) => {
                 b.deleted = false;
@@ -453,6 +464,10 @@ impl App {
                         .is_some_and(|(p, d)| {
                             p.starts_with(&d) && p.extension().is_some_and(|e| e == "toml")
                         });
+                // A saved .editorconfig applies to the files already open.
+                if saved.as_ref().and_then(|p| p.file_name()).is_some_and(|n| n == ".editorconfig") {
+                    self.reapply_editorconfig();
+                }
                 if saved.is_some() && saved == self.project.file {
                     self.reload_project_file();
                 } else if in_config {
@@ -464,7 +479,37 @@ impl App {
         }
     }
 
+    /// Read `.editorconfig` again for every open file.
+    pub(super) fn reapply_editorconfig(&mut self) {
+        for i in 0..self.buffers.len() {
+            let Some(path) = self.buffers[i].path.clone() else { continue };
+            if self.buffers[i].is_view() {
+                continue;
+            }
+            let lang = self.buffers[i]
+                .lang
+                .as_ref()
+                .and_then(|n| self.config.languages.iter().find(|l| &l.name == n))
+                .cloned();
+            let b = &mut self.buffers[i];
+            b.ec = crate::editorconfig::Rules::for_file(&path);
+            b.apply_language(lang.as_ref(), &self.config.editor);
+        }
+    }
+
     pub(super) fn close_buffer_at(&mut self, i: usize) {
+        let (id, untitled) = (self.buffers[i].id, self.buffers[i].path.is_none());
+        self.close_one(i);
+        // A preview outlives its file's tab (it reads the file from disk then), except an
+        // unsaved new file's, which has nothing left to show.
+        while let Some(k) = self.buffers.iter().position(|b| {
+            untitled && b.preview.as_ref().is_some_and(|p| p.src == id)
+        }) {
+            self.close_one(k);
+        }
+    }
+
+    fn close_one(&mut self, i: usize) {
         let was_cur = self.buffers.get(self.cur).map(|b| b.id);
         let b = self.buffers.remove(i);
         if let Some(p) = &b.path {
