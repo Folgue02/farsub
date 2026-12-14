@@ -197,6 +197,8 @@ pub enum PromptKind {
     AddFolder,
     /// The WakaTime API key (a password field).
     WakaTimeKey,
+    /// A typed path for a file request, when no system file chooser is available.
+    Pick(FileRequest),
 }
 
 impl PromptKind {
@@ -211,6 +213,7 @@ impl PromptKind {
                 | PromptKind::OpenProject
                 | PromptKind::SaveProjectAs
                 | PromptKind::AddFolder
+                | PromptKind::Pick(_)
         )
     }
 }
@@ -569,9 +572,14 @@ pub struct App {
     last_disk_check: Instant,
     /// Set by commands that need a file/folder from the user; the GUI shows the picker.
     pub file_request: Option<FileRequest>,
+    /// The console was told why paths are typed (no system file chooser).
+    picker_hint_shown: bool,
     /// Tests: the path the next system file picker "chooses" (dialogs can't be clicked).
     #[cfg(test)]
     pub test_pick: Option<PathBuf>,
+    /// Tests: act as if the system had no file chooser.
+    #[cfg(test)]
+    pub test_no_picker: bool,
     /// Tests: windows that would have been started (their arguments).
     #[cfg(test)]
     pub spawned: Vec<Vec<std::ffi::OsString>>,
@@ -690,8 +698,11 @@ impl App {
             wrap_cols: None,
             last_disk_check: Instant::now(),
             file_request: None,
+            picker_hint_shown: false,
             #[cfg(test)]
             test_pick: None,
+            #[cfg(test)]
+            test_no_picker: false,
             #[cfg(test)]
             spawned: vec![],
             keymap: Keymap::default(),

@@ -35,6 +35,7 @@ mod packages;
 mod palette;
 mod proc;
 mod paths;
+mod picker;
 mod project;
 mod schemas;
 mod search;
@@ -53,6 +54,13 @@ use std::process::ExitCode;
 use clap::Parser;
 
 fn main() -> ExitCode {
+    // FARSUB_DETACHED marks the background copy `detach` starts. Read it, then take it out
+    // of the environment so nothing started from this window inherits it: `farsub FILE`
+    // typed in the built-in terminal (or run by a task) must still reuse this window and
+    // return to its shell.
+    let detached = std::env::var_os("FARSUB_DETACHED").is_some();
+    // SAFETY: the first thing main does, before any other thread exists.
+    unsafe { std::env::remove_var("FARSUB_DETACHED") };
     #[cfg(windows)]
     attach_parent_console();
     let args = cli::Args::parse();
@@ -104,7 +112,11 @@ fn main() -> ExitCode {
     let stdin_text = match &args.stdin_file {
         Some(f) => {
             let t = std::fs::read_to_string(f).ok();
-            let _ = std::fs::remove_file(f);
+            // Only a file `detach` made: `--stdin-file` given another path must not
+            // delete it.
+            if paths::is_stdin_file(f) {
+                let _ = std::fs::remove_file(f);
+            }
             t
         }
         None => plan.stdin.then(|| {
@@ -115,7 +127,7 @@ fn main() -> ExitCode {
     };
 
     // Files only: open them in the window used last, if one is running.
-    if std::env::var_os("FARSUB_DETACHED").is_none()
+    if !detached
         && cli::reuses_window(&args, &cwd)
         && let Some(d) = &config.data_dir
     {
@@ -131,7 +143,7 @@ fn main() -> ExitCode {
     }
 
     // Don't block the shell: relaunch detached and return, unless --wait.
-    if !args.wait && std::env::var_os("FARSUB_DETACHED").is_none() {
+    if !args.wait && !detached {
         return detach(stdin_text.as_deref());
     }
 
@@ -223,7 +235,7 @@ fn attach_parent_console() {
 
 /// Re-run this executable in the background with the same arguments and exit.
 fn detach(stdin_text: Option<&str>) -> ExitCode {
-    let exe = std::env::current_exe().unwrap_or_else(|_| "farsub".into());
+    let exe = paths::own_exe();
     let mut args: Vec<std::ffi::OsString> = vec![];
     for a in std::env::args_os().skip(1) {
         if a == "-" {
@@ -232,10 +244,12 @@ fn detach(stdin_text: Option<&str>) -> ExitCode {
         args.push(a);
     }
     if let Some(t) = stdin_text {
-        let f = std::env::temp_dir().join(format!("farsub-stdin-{}.txt", std::process::id()));
-        if std::fs::write(&f, t).is_ok() {
-            args.push("--stdin-file".into());
-            args.push(f.into());
+        match paths::write_stdin_file(t) {
+            Ok(f) => {
+                args.push("--stdin-file".into());
+                args.push(f.into());
+            }
+            Err(e) => eprintln!("farsub: couldn't pass the piped text along ({e})"),
         }
     }
     if std::env::var_os("FARSUB_DRY_RUN").is_some() {

@@ -40,6 +40,8 @@ impl App {
             items,
             pos,
             sel,
+            scroll: 0.0,
+            follow: false,
         });
     }
 
@@ -77,8 +79,11 @@ impl App {
         let sel = cm.sel;
         match k.code {
             KeyCode::Esc => self.context_menu = None,
-            KeyCode::Up => self.context_menu.as_mut().unwrap().sel = step(sel, -1),
-            KeyCode::Down => self.context_menu.as_mut().unwrap().sel = step(sel, 1),
+            KeyCode::Up | KeyCode::Down => {
+                let cm = self.context_menu.as_mut().unwrap();
+                cm.sel = step(sel, if k.code == KeyCode::Up { -1 } else { 1 });
+                cm.follow = true;
+            }
             KeyCode::Enter => {
                 if let Some(i) = sel {
                     self.context_activate(i);
@@ -107,7 +112,16 @@ impl App {
         {
             return Some(p.to_path_buf());
         }
-        self.buf().and_then(|b| b.path.clone())
+        self.tab_file()
+    }
+
+    /// The current tab's file: its own, or for a Markdown preview the file it shows.
+    pub(super) fn tab_file(&self) -> Option<PathBuf> {
+        let b = self.buf()?;
+        match &b.preview {
+            Some(p) => p.path.clone(),
+            None => b.path.clone(),
+        }
     }
 }
 

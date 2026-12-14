@@ -147,25 +147,39 @@ impl App {
 
     pub fn capture_workspace(&self) -> Workspace {
         let hot = self.config.editor.hot_exit;
-        // Terminal tabs aren't kept (a shell can't be brought back), nor the pomodoro tab.
-        let kept = |b: &&Buffer| !b.is_view() && (b.path.is_some() || (hot && b.modified));
+        // Terminal tabs aren't kept (a shell can't be brought back), nor the pomodoro tab;
+        // Markdown previews of a saved file are.
+        let kept = |b: &&Buffer| match &b.preview {
+            Some(p) => p.path.is_some(),
+            None => !b.is_view() && (b.path.is_some() || (hot && b.modified)),
+        };
         let buffers = self
             .buffers
             .iter()
             .filter(kept)
-            .map(|b| BufferState {
-                pinned: b.pinned,
-                group: b.group,
-                word_wrap: b.word_wrap,
-                path: b.path.clone(),
-                cursor: (b.cursor.line, b.cursor.col),
-                anchor: b.anchor.map(|a| (a.line, a.col)),
-                scroll: (b.scroll_y, b.scroll_x),
-                unsaved: (hot && b.modified).then(|| b.text()),
-                syntax: b.syntax_override.then(|| b.hl.syntax.clone()),
-                indent: b
-                    .indent_override
-                    .then(|| (b.indent_unit == "\t", b.tab_size)),
+            .map(|b| match &b.preview {
+                Some(p) => BufferState {
+                    path: p.path.clone(),
+                    group: b.group,
+                    pinned: b.pinned,
+                    preview: true,
+                    ..Default::default()
+                },
+                None => BufferState {
+                    pinned: b.pinned,
+                    group: b.group,
+                    word_wrap: b.word_wrap,
+                    path: b.path.clone(),
+                    cursor: (b.cursor.line, b.cursor.col),
+                    anchor: b.anchor.map(|a| (a.line, a.col)),
+                    scroll: (b.scroll_y, b.scroll_x),
+                    unsaved: (hot && b.modified).then(|| b.text()),
+                    syntax: b.syntax_override.then(|| b.hl.syntax.clone()),
+                    indent: b
+                        .indent_override
+                        .then(|| (b.indent_unit == "\t", b.tab_size)),
+                    preview: false,
+                },
             })
             .collect();
         let mut expanded: Vec<PathBuf> = self
@@ -232,6 +246,14 @@ impl App {
         self.set_layout(ws.layout.max(1));
         for bs in &ws.buffers {
             self.group = bs.group.min(self.layout - 1);
+            if bs.preview {
+                // Linked to the file's tab (if it's open) once all tabs are back.
+                if let Some(p) = bs.path.clone().filter(|p| p.is_file()) {
+                    let i = self.push_preview(crate::editor::NO_SOURCE, Some(p), self.group);
+                    self.buffers[i].pinned = bs.pinned;
+                }
+                continue;
+            }
             let i = match (&bs.path, &bs.unsaved) {
                 (Some(p), None) if p.is_file() => self.open_file(p, false),
                 (_, None) => None,
@@ -286,6 +308,7 @@ impl App {
                 }
             }
         }
+        self.markdown_preview_titles();
         // Each group shows its first tab, then the active file (and its group) is focused.
         for g in 0..self.layout {
             self.group_active[g] = self.group_tabs(g).first().map(|&i| self.buffers[i].id);

@@ -1,7 +1,9 @@
 # Bottom panel
 
 One panel, tabs in its header: one tab per terminal ("TERMINAL n: <title>", the title is
-the shell name or what the program sets), then PROBLEMS, then CONSOLE. Every terminal tab has its own ×
+the shell name or what the program sets; decided 2026-12-14: a title longer than 40
+characters keeps its end behind "…", since shells put the current folder last, and the
+tab's hover text shows it whole), then PROBLEMS, then CONSOLE. Every terminal tab has its own ×
 (shown on the active/hovered tab); middle-click also closes it. Header buttons: `+` new
 terminal, `x` kills the current terminal (or hides the panel on the console tab).
 
@@ -21,7 +23,10 @@ terminal, `x` kills the current terminal (or hides the panel on the console tab)
 - Keys go to the shell, including Ctrl combinations (Ctrl+C interrupts). Cmd shortcuts on
   macOS stay app shortcuts and never reach the shell. A short list of app shortcuts always
   works in the terminal on every platform: toggle/new terminal, show console, command
-  palette, Goto Anything, focus sidebar. Shift+Page Up/Down scroll the history.
+  palette, Goto Anything, focus sidebar. On Windows/Linux (decided 2026-12-14) Ctrl+letter
+  without Shift is always the shell's, even when bound: Ctrl+P (previous command), Ctrl+E
+  (end of line) reach the shell, not Goto Anything or Switch File. F1 / Ctrl+Shift+P and
+  Ctrl+` still work there. Shift+Page Up/Down scroll the history.
 - Copy/paste: Cmd+C copies the selection (on Windows/Linux Ctrl+Shift+C; plain Ctrl+C is
   sent to the shell when nothing is selected); Cmd+V / Ctrl+Shift+V pastes (bracketed paste
   when the program asks for it).

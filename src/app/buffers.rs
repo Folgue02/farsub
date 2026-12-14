@@ -112,7 +112,7 @@ impl App {
 
     #[cfg(not(test))]
     fn spawn_detached(&mut self, args: Vec<std::ffi::OsString>) {
-        let exe = std::env::current_exe().unwrap_or_else(|_| "farsub".into());
+        let exe = crate::paths::own_exe();
         let mut cmd = std::process::Command::new(exe);
         cmd.args(args)
             .env("FARSUB_DETACHED", "1")
@@ -131,7 +131,7 @@ impl App {
             const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
             cmd.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
         }
-        if let Err(e) = cmd.spawn() {
+        if let Err(e) = crate::proc::spawn_and_forget(&mut cmd) {
             self.msg(format!("Couldn't open a new window: {e}"));
         }
     }
@@ -345,6 +345,11 @@ impl App {
     #[cfg(test)]
     pub fn untitled_for_test(&mut self, text: &str) {
         self.open_untitled(text);
+    }
+
+    #[cfg(test)]
+    pub fn close_buffer_at_for_test(&mut self, i: usize) {
+        self.close_buffer_at(i);
     }
 
     /// A new untitled buffer with some text (e.g. piped in on stdin).

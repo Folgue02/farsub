@@ -53,6 +53,10 @@ pub struct ContextMenu {
     pub items: Vec<Option<Item>>,
     pub pos: Option<(f32, f32)>,
     pub sel: Option<usize>,
+    /// How far a menu taller than the window is scrolled, in points.
+    pub scroll: f32,
+    /// The keyboard moved the selection: scroll it into view.
+    pub follow: bool,
 }
 
 /// Build the right-click menus from config (same item syntax as the menu bar).

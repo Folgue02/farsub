@@ -456,8 +456,9 @@ panel. Up/Down select, Enter jumps to the problem, Cmd+C copies it, Esc hides th
 
 ## Markdown preview
 
-**Cmd+Shift+V** ("Markdown: Open Preview") shows the current Markdown file rendered, in a
-tab next to it; press it again in the preview to go back to the file. **Cmd+Alt+V**
+**Cmd+Shift+V** ("Markdown: Open Preview") turns the current Markdown file's tab into its
+rendered preview; press it again to turn it back into the file, caret where it was (a
+file with unsaved changes keeps its tab and the preview opens beside it). **Cmd+Alt+V**
 ("Markdown: Open Preview to the Side") puts the preview in the next column instead, so
 it updates as you type. Both are in the View menu. Closing the file's tab leaves the
 preview open, showing the saved file; select text in it and Cmd+C to copy. Links to

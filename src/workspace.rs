@@ -35,6 +35,9 @@ pub struct BufferState {
     /// The tab is pinned.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub pinned: bool,
+    /// A Markdown preview of `path`, not the file itself.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub preview: bool,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
@@ -132,6 +135,13 @@ mod tests {
                     group: 1,
                     word_wrap: Some(false),
                     pinned: true,
+                    preview: false,
+                },
+                BufferState {
+                    path: Some("/x/README.md".into()),
+                    group: 1,
+                    preview: true,
+                    ..Default::default()
                 },
                 BufferState {
                     path: None,

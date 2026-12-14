@@ -582,7 +582,9 @@ pub fn find_server(cmd: &str) -> Option<PathBuf> {
 }
 
 fn find_server_uncached(cmd: &str) -> Option<PathBuf> {
-    if let Some(p) = which(cmd) {
+    if let Some(p) = which(cmd)
+        && !rustup_proxy_without_tool(&p, cmd)
+    {
         return Some(p);
     }
     // macOS ships clangd / sourcekit-lsp inside the Xcode toolchain.
@@ -596,6 +598,46 @@ fn find_server_uncached(cmd: &str) -> Option<PathBuf> {
             if out.status.success() && p.is_file() {
                 return Some(p);
             }
+        }
+    }
+    None
+}
+
+/// rustup puts a proxy for rust-analyzer on PATH (`~/.cargo/bin`, or
+/// `/usr/lib/rustup/bin` from Linux packages) even when the component isn't installed;
+/// running it then only prints "Unknown binary". Such a proxy doesn't count as the
+/// server being there, so the server manager offers to install it instead.
+fn rustup_proxy_without_tool(p: &Path, cmd: &str) -> bool {
+    let Some(rustup) = rustup_behind(p) else {
+        return false;
+    };
+    Command::new(rustup)
+        .args(["which", cmd])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| !s.success())
+}
+
+/// The rustup executable `p` is a proxy for: a symlink to it, or (as rustup installs
+/// its proxies in `~/.cargo/bin`) a hard link.
+pub(crate) fn rustup_behind(p: &Path) -> Option<PathBuf> {
+    let real = std::fs::canonicalize(p).ok()?;
+    let stem = real.file_stem()?.to_str()?;
+    if stem.eq_ignore_ascii_case("rustup") || stem.eq_ignore_ascii_case("rustup-init") {
+        return Some(real);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let rustup = which("rustup")?;
+        let (a, b) = (
+            std::fs::metadata(&real).ok()?,
+            std::fs::metadata(&rustup).ok()?,
+        );
+        if a.dev() == b.dev() && a.ino() == b.ino() {
+            return Some(rustup);
         }
     }
     None
@@ -741,6 +783,40 @@ mod root_tests {
         let file = d.join("app/src/Main.cs");
         assert_eq!(find_root(&file, &["*.csproj".into()]), d.join("app"));
         assert_eq!(find_root(&file, &["App.csproj".into()]), d.join("app"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}
+
+#[cfg(all(test, unix))]
+mod rustup_tests {
+    use super::*;
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    /// A rustup proxy whose tool isn't installed is not a server; one that has it is,
+    /// and so is any other executable.
+    #[test]
+    fn rustup_proxy_without_the_component_is_not_a_server() {
+        let d = std::env::temp_dir().join(format!("farsub-rustup-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        for (dir, code) in [("missing", 1), ("present", 0)] {
+            std::fs::create_dir_all(d.join(dir)).unwrap();
+            let rustup = d.join(dir).join("rustup");
+            std::fs::write(&rustup, format!("#!/bin/sh\nexit {code}\n")).unwrap();
+            std::fs::set_permissions(&rustup, std::fs::Permissions::from_mode(0o755)).unwrap();
+            symlink(&rustup, d.join(dir).join("rust-analyzer")).unwrap();
+        }
+        let plain = d.join("rust-analyzer");
+        std::fs::write(&plain, "#!/bin/sh\nexit 1\n").unwrap();
+        std::fs::set_permissions(&plain, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let missing = d.join("missing/rust-analyzer");
+        assert!(rustup_behind(&missing).is_some());
+        assert!(rustup_proxy_without_tool(&missing, "rust-analyzer"));
+        assert!(!rustup_proxy_without_tool(
+            &d.join("present/rust-analyzer"),
+            "rust-analyzer"
+        ));
+        assert!(!rustup_proxy_without_tool(&plain, "rust-analyzer"));
         let _ = std::fs::remove_dir_all(&d);
     }
 }

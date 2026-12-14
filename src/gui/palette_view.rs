@@ -122,7 +122,47 @@ impl Gui {
             );
             return;
         }
-        let first = pal.sel.saturating_sub(max_rows - 1);
+        // Which rows show: the selection after a keyboard move, else where the wheel left
+        // the list (decided 2026-12-14; it used to follow the selection only).
+        let max_first = pal.shown.len().saturating_sub(max_rows);
+        let mut first = pal.scroll.min(max_first);
+        if pal.follow {
+            if pal.sel < first {
+                first = pal.sel;
+            } else if pal.sel >= first + max_rows {
+                first = pal.sel + 1 - max_rows;
+            }
+            first = first.min(max_first);
+        }
+        let list = Rect::from_min_size(Pos2::new(r.left(), top), Vec2::new(w, n as f32 * row_h));
+        let over = ui
+            .ctx()
+            .input(|i| i.pointer.hover_pos())
+            .is_some_and(|q| list.contains(q));
+        if over && max_first > 0 {
+            // Smooth wheels and trackpads: whole rows, the rest carried to the next frame.
+            self.pal_wheel += ui.ctx().input(|i| i.smooth_scroll_delta.y);
+            let rows = (self.pal_wheel / row_h).trunc();
+            self.pal_wheel -= rows * row_h;
+            first = (first as isize - rows as isize).clamp(0, max_first as isize) as usize;
+        } else {
+            self.pal_wheel = 0.0;
+        }
+        if max_first > 0 {
+            // A thin scrollbar: there's more than shows.
+            let track = Rect::from_min_max(
+                Pos2::new(r.right() - 5.0, list.top() + 2.0),
+                Pos2::new(r.right() - 2.0, list.bottom() - 2.0),
+            );
+            let total = pal.shown.len() as f32;
+            let th = (track.height() * max_rows as f32 / total).max(16.0);
+            let ty = track.top() + (track.height() - th) * first as f32 / max_first as f32;
+            p.rect_filled(
+                Rect::from_min_size(Pos2::new(track.left(), ty), Vec2::new(track.width(), th)),
+                1.5,
+                mix(c.dim, c.pop, 0.4),
+            );
+        }
         let mut clicked = None;
         for (row, (i, (idx, hits))) in pal
             .shown
@@ -250,6 +290,10 @@ impl Gui {
             {
                 clicked = Some(i);
             }
+        }
+        if let Some(Modal::Palette(pal)) = &mut self.app.modal {
+            pal.scroll = first;
+            pal.follow = false;
         }
         if let Some(i) = clicked {
             if let Some(Modal::Palette(pal)) = &mut self.app.modal {

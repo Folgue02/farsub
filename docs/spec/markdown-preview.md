@@ -2,10 +2,14 @@
 
 Decided 2026-12-07.
 
-- **Markdown: Open Preview** (Cmd+Shift+V; View › Markdown Preview) opens a preview of
-  the current Markdown file as a tab in the same group, titled "Preview README.md".
-  Running it again from the preview goes back to the file, so the key toggles (reopening
-  the file if its tab was closed).
+- **Markdown: Open Preview** (Cmd+Shift+V; View › Markdown Preview) turns the current
+  Markdown file's tab into its preview, in the same place, titled "Preview README.md"
+  (decided 2026-12-14; it used to open as another tab beside the file). Running it again
+  in the preview turns it back into the file, caret and scroll where they were, so the
+  key toggles. The file's tab isn't offered by Reopen Closed File. A file with unsaved
+  changes keeps its tab (closing it would lose them): the preview opens as a tab beside
+  it, and the status bar says so. From a preview whose file is open in another tab
+  (to the side, or with unsaved changes), it goes to that tab.
 - **Markdown: Open Preview to the Side** (Cmd+Alt+V; View › Markdown Preview to the
   Side) shows the preview in the next column (adding one if the layout has fewer; from
   the last possible column, the one to the left). The file keeps focus, so typing
@@ -16,7 +20,12 @@ Decided 2026-12-07.
   links (open in the browser), images (PNG, JPEG, GIF; relative paths from the file's
   folder) and code blocks with a copy button.
 - It's a view tab, like a terminal tab or the pomodoro tab: read-only, typing and editing
-  commands do nothing there, and it isn't kept in the workspace.
+  commands do nothing there. The workspace keeps it (decided 2026-12-14; a side preview
+  used to come back as an empty column): the file it shows, its group and its place among
+  the tabs. Restored, it links to its file's tab again if that's open.
+- Its tab's right-click menu is a file tab's (decided 2026-12-14): Close Other Tabs and
+  Close Tabs to the Right work there (and in terminal tabs), and Copy File Path, Reveal
+  in Sidebar and Reveal in File Manager use the previewed file.
 - It lives on its own (decided 2026-12-08): closing the file's tab leaves the preview
   open, showing the file as saved on disk and re-reading it when it changes there.
   Reopening the file links them again (live edits). Only an unsaved new file's preview
@@ -26,7 +35,9 @@ Decided 2026-12-07.
   "Preview <name>"; `other.md#section` opens it at that heading. `#section` scrolls to a
   heading of the file (anchors as GitHub makes them: lowercase, punctuation dropped,
   spaces to dashes, repeats numbered -1, -2; top-level headings only). A link to another
-  local file opens it in its own app; a missing file says "No such file: …"; web links go
+  text file (a script, source, a config) opens it in an editor tab, as Open File would
+  (decided 2026-12-14; it used to open in its own app), and the preview stays as it was.
+  Anything else local (an image, a PDF, a folder) opens in its own app; a missing file says "No such file: …"; web links go
   to the browser. A followed file that's open in a tab is shown live from it, else from
   disk.
 - **Breadcrumbs**: once a link has been followed, a bar above the text lists the files

@@ -3,7 +3,10 @@
 - Language: chosen from the languages config (extensions, file names, first-line
   patterns); the status-bar picker (languages by title, plus Plain Text) overrides it per
   file, and highlighting, comment token, indentation defaults and LSP server follow.
-  The file name wins over the first line. A file with no language from its name (no
+  The file name wins over the first line. Extensions are matched in any case
+  (`README.MD`), but one in the same case wins (decided 2026-12-14): `.c`/`.h` are C,
+  `.C`/`.H` C++, as Unix compilers treat them; on Windows names are in any case, so
+  `.C` is C there. A file with no language from its name (no
   extension, or untitled) is detected by its shebang (`first_line` in the language file)
   when it opens. It is also detected as soon as a shebang naming a language is typed
   into its first line (decided 2026-11-22). A language picked by hand is never replaced

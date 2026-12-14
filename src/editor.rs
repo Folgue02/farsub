@@ -250,6 +250,19 @@ pub struct Preview {
     pub path: Option<PathBuf>,
     /// The files whose links led here, first to last (the breadcrumbs).
     pub trail: Vec<PathBuf>,
+    /// The preview took its file's tab (Open Preview): where to put the caret back when
+    /// Open Preview turns it into the file again.
+    pub back: Option<PreviewBack>,
+}
+
+/// Where the file was left when its preview replaced its tab.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PreviewBack {
+    pub path: PathBuf,
+    pub cursor: Pos,
+    pub anchor: Option<Pos>,
+    /// (line, column) scrolled to.
+    pub scroll: (usize, usize),
 }
 
 /// `Preview::src` when the file shown isn't open in a tab.

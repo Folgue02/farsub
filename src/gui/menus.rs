@@ -110,71 +110,41 @@ impl Gui {
             key_w = key_w.max(kw);
         }
         let w = label_w + key_w + 64.0;
-        let h: f32 = items
-            .iter()
-            .map(|i| if i.is_some() { MENU_ROW } else { 9.0 })
-            .sum::<f32>()
-            + 8.0;
+        let rows: Vec<Option<PopupRow>> = (items.iter())
+            .map(|it| {
+                it.as_ref().map(|(cmd, label, keys)| PopupRow {
+                    label: label.clone(),
+                    keys: keys.clone(),
+                    enabled: self.app.enabled(*cmd),
+                })
+            })
+            .collect();
+        let h = popup_height(&rows);
         let x = title.left().min(full.right() - w - 4.0);
-        let r = Rect::from_min_size(Pos2::new(x, title.bottom()), Vec2::new(w, h));
-        p.rect_filled(
-            r.translate(Vec2::new(0.0, 4.0)),
-            6.0,
-            Color32::from_black_alpha(90),
+        // As tall as there's room for below the menu bar; more scrolls.
+        let view_h = h
+            .min(full.bottom() - 4.0 - title.bottom())
+            .max(MENU_ROW + 8.0);
+        let r = Rect::from_min_size(Pos2::new(x, title.bottom()), Vec2::new(w, view_h));
+        // The keyboard moved the selection (hovering updates the item last seen too): show it.
+        let (scroll, follow) = match self.menu_scroll {
+            Some((menu, scroll, seen)) if menu == m.menu => (scroll, seen != m.item),
+            _ => (0.0, true),
+        };
+        let out = draw_popup(
+            ui,
+            p,
+            c,
+            r,
+            &rows,
+            Some(m.item),
+            scroll,
+            follow,
+            "menuitem",
+            true,
         );
-        block(ui, r, "menu-dropdown");
-        p.rect_filled(r, 5.0, c.pop);
-        p.rect_stroke(r, 5.0, Stroke::new(1.0, c.border), StrokeKind::Inside);
-        let mut y = r.top() + 4.0;
-        let mut hovered = None;
-        let mut clicked = None;
-        for (i, it) in items.iter().enumerate() {
-            let Some((cmd, label, keys)) = it else {
-                p.line_segment(
-                    [
-                        Pos2::new(r.left() + 10.0, y + 4.5),
-                        Pos2::new(r.right() - 10.0, y + 4.5),
-                    ],
-                    Stroke::new(1.0, c.border),
-                );
-                y += 9.0;
-                continue;
-            };
-            let rr =
-                Rect::from_min_size(Pos2::new(r.left() + 4.0, y), Vec2::new(w - 8.0, MENU_ROW));
-            y += MENU_ROW;
-            let enabled = self.app.enabled(*cmd);
-            let (label, keys) = (label.clone(), keys.clone());
-            if i == m.item && enabled {
-                p.rect_filled(rr, 4.0, c.pop_sel);
-            }
-            let col = if enabled { c.fg } else { mix(c.fg, c.pop, 0.6) };
-            p.text(
-                Pos2::new(rr.left() + 12.0, rr.center().y),
-                Align2::LEFT_CENTER,
-                label,
-                font.clone(),
-                col,
-            );
-            p.text(
-                Pos2::new(rr.right() - 12.0, rr.center().y),
-                Align2::RIGHT_CENTER,
-                keys,
-                small.clone(),
-                if enabled {
-                    c.dim
-                } else {
-                    mix(c.dim, c.pop, 0.5)
-                },
-            );
-            let resp = ui.interact(rr, Id::unique(("menuitem", m.menu, i)), Sense::click());
-            if resp.hovered() && enabled {
-                hovered = Some(i);
-            }
-            if resp.clicked() && enabled {
-                clicked = Some(i);
-            }
-        }
+        let (hovered, clicked) = (out.hovered, out.clicked);
+        self.menu_scroll = Some((m.menu, out.scroll, hovered.unwrap_or(m.item)));
         if let Some(i) = clicked {
             self.app.menu_activate(m.menu, i);
             return;
@@ -398,11 +368,7 @@ impl Gui {
             );
         }
         let w = lw + kw + 56.0;
-        let h: f32 = rows
-            .iter()
-            .map(|r| if r.is_some() { MENU_ROW } else { 9.0 })
-            .sum::<f32>()
-            + 8.0;
+        let h = popup_height(&rows);
         let at = match cm.pos {
             Some((x, y)) => Pos2::new(x, y),
             None => match cm.kind {
@@ -414,67 +380,30 @@ impl Gui {
             },
         };
         let x = at.x.min(full.right() - w - 4.0).max(full.left() + 4.0);
-        let y = if at.y + h > full.bottom() - 4.0 {
-            (at.y - h).max(full.top() + 4.0)
+        // Taller than the window: as tall as it, and it scrolls.
+        let view_h = h.min(full.height() - 8.0).max(MENU_ROW + 8.0);
+        let y = if at.y + view_h > full.bottom() - 4.0 {
+            (at.y - view_h).max(full.top() + 4.0)
         } else {
             at.y
         };
-        let r = Rect::from_min_size(Pos2::new(x, y), Vec2::new(w, h));
-        p.rect_filled(
-            r.translate(Vec2::new(0.0, 4.0)),
-            6.0,
-            Color32::from_black_alpha(90),
+        let r = Rect::from_min_size(Pos2::new(x, y), Vec2::new(w, view_h));
+        let rows: Vec<Option<PopupRow>> = (rows.into_iter())
+            .map(|row| {
+                row.map(|(_, label, keys, enabled)| PopupRow {
+                    label,
+                    keys,
+                    enabled,
+                })
+            })
+            .collect();
+        let out = draw_popup(
+            ui, p, c, r, &rows, cm.sel, cm.scroll, cm.follow, "ctx", false,
         );
-        block(ui, r, "context-menu");
-        p.rect_filled(r, 5.0, c.pop);
-        p.rect_stroke(r, 5.0, Stroke::new(1.0, c.border), StrokeKind::Inside);
-        let mut yy = r.top() + 4.0;
-        let mut hovered = None;
-        let mut clicked = None;
-        for (i, row) in rows.iter().enumerate() {
-            let Some((_, label, keys, enabled)) = row else {
-                p.line_segment(
-                    [
-                        Pos2::new(r.left() + 10.0, yy + 4.5),
-                        Pos2::new(r.right() - 10.0, yy + 4.5),
-                    ],
-                    Stroke::new(1.0, c.border),
-                );
-                yy += 9.0;
-                continue;
-            };
-            let rr =
-                Rect::from_min_size(Pos2::new(r.left() + 4.0, yy), Vec2::new(w - 8.0, MENU_ROW));
-            yy += MENU_ROW;
-            if cm.sel == Some(i) && *enabled {
-                p.rect_filled(rr, 4.0, c.pop_sel);
-            }
-            let col = if *enabled {
-                c.fg
-            } else {
-                mix(c.fg, c.pop, 0.6)
-            };
-            p.text(
-                Pos2::new(rr.left() + 12.0, rr.center().y),
-                Align2::LEFT_CENTER,
-                label,
-                font.clone(),
-                col,
-            );
-            p.text(
-                Pos2::new(rr.right() - 12.0, rr.center().y),
-                Align2::RIGHT_CENTER,
-                keys,
-                small.clone(),
-                c.dim,
-            );
-            let resp = ui.interact(rr, Id::unique(("ctx", i)), Sense::click());
-            if resp.hovered() && *enabled {
-                hovered = Some(i);
-            }
-            if resp.clicked() && *enabled {
-                clicked = Some(i);
-            }
+        let (hovered, clicked) = (out.hovered, out.clicked);
+        if let Some(cm) = &mut self.app.context_menu {
+            cm.scroll = out.scroll;
+            cm.follow = false;
         }
         if let Some(i) = clicked {
             self.app.context_activate(i);
@@ -501,4 +430,184 @@ impl Gui {
             self.app.context_menu = None;
         }
     }
+}
+
+/// A row of a menu-bar dropdown or a right-click menu (`None` is a separator).
+struct PopupRow {
+    label: String,
+    keys: String,
+    enabled: bool,
+}
+
+struct PopupOut {
+    hovered: Option<usize>,
+    clicked: Option<usize>,
+    scroll: f32,
+}
+
+const SEPARATOR_ROW: f32 = 9.0;
+
+fn popup_height<T>(rows: &[Option<T>]) -> f32 {
+    rows.iter()
+        .map(|r| if r.is_some() { MENU_ROW } else { SEPARATOR_ROW })
+        .sum::<f32>()
+        + 8.0
+}
+
+/// Draw a menu's box at `r`, which may be shorter than its rows: then it scrolls (decided
+/// 2026-12-14; rows used to fall off the window). The wheel scrolls it, arrows at the top
+/// and bottom show there's more and scroll it while the pointer rests on them, and with
+/// `follow` (the keyboard moved the selection) it scrolls the selected row into view.
+/// Rows work only where they show. `dim_disabled_keys` greys a disabled row's shortcut
+/// further (the menu bar's look).
+#[allow(clippy::too_many_arguments)]
+fn draw_popup(
+    ui: &egui::Ui,
+    p: &Painter,
+    c: &Palette,
+    r: Rect,
+    rows: &[Option<PopupRow>],
+    sel: Option<usize>,
+    scroll: f32,
+    follow: bool,
+    id: &'static str,
+    dim_disabled_keys: bool,
+) -> PopupOut {
+    let font = FontId::proportional(UI_SIZE);
+    let small = FontId::proportional(12.0);
+    let w = r.width();
+    let max_scroll = (popup_height(rows) - r.height()).max(0.0);
+    // Row tops, before scrolling.
+    let mut tops = Vec::with_capacity(rows.len());
+    let mut acc = 4.0;
+    for row in rows {
+        tops.push(acc);
+        acc += if row.is_some() {
+            MENU_ROW
+        } else {
+            SEPARATOR_ROW
+        };
+    }
+    let mut scroll = scroll.clamp(0.0, max_scroll);
+    let arrow_h = 16.0;
+    if max_scroll > 0.0 {
+        if follow && let Some(i) = sel.filter(|&i| i < tops.len()) {
+            // Keep the row clear of the arrows.
+            let top = tops[i] - arrow_h;
+            let bottom = tops[i] + MENU_ROW + arrow_h - r.height();
+            scroll = scroll.min(top).max(bottom).clamp(0.0, max_scroll);
+        }
+        let over = ui
+            .ctx()
+            .input(|i| i.pointer.hover_pos())
+            .is_some_and(|q| r.contains(q));
+        if over {
+            let dy = ui.ctx().input(|i| i.smooth_scroll_delta.y);
+            scroll = (scroll - dy).clamp(0.0, max_scroll);
+        }
+    }
+    let up = scroll > 0.0;
+    let down = scroll < max_scroll;
+    let up_r = Rect::from_min_size(r.min, Vec2::new(w, arrow_h));
+    let down_r = Rect::from_min_size(
+        Pos2::new(r.left(), r.bottom() - arrow_h),
+        Vec2::new(w, arrow_h),
+    );
+    // Rows can be used only where they show, between the arrows.
+    let mut rows_r = r.shrink2(Vec2::new(0.0, 1.0));
+    if up {
+        rows_r.min.y = up_r.bottom();
+    }
+    if down {
+        rows_r.max.y = down_r.top();
+    }
+    p.rect_filled(
+        r.translate(Vec2::new(0.0, 4.0)),
+        6.0,
+        Color32::from_black_alpha(90),
+    );
+    block(ui, r, id);
+    p.rect_filled(r, 5.0, c.pop);
+    p.rect_stroke(r, 5.0, Stroke::new(1.0, c.border), StrokeKind::Inside);
+    let rp = p.with_clip_rect(rows_r.intersect(p.clip_rect()));
+    let mut out = PopupOut {
+        hovered: None,
+        clicked: None,
+        scroll,
+    };
+    for (i, row) in rows.iter().enumerate() {
+        let yy = r.top() + tops[i] - scroll;
+        let Some(row) = row else {
+            rp.line_segment(
+                [
+                    Pos2::new(r.left() + 10.0, yy + 4.5),
+                    Pos2::new(r.right() - 10.0, yy + 4.5),
+                ],
+                Stroke::new(1.0, c.border),
+            );
+            continue;
+        };
+        let rr = Rect::from_min_size(Pos2::new(r.left() + 4.0, yy), Vec2::new(w - 8.0, MENU_ROW));
+        let shown = rr.intersect(rows_r);
+        if shown.height() <= 0.0 {
+            continue;
+        }
+        if sel == Some(i) && row.enabled {
+            rp.rect_filled(rr, 4.0, c.pop_sel);
+        }
+        let col = if row.enabled {
+            c.fg
+        } else {
+            mix(c.fg, c.pop, 0.6)
+        };
+        rp.text(
+            Pos2::new(rr.left() + 12.0, rr.center().y),
+            Align2::LEFT_CENTER,
+            &row.label,
+            font.clone(),
+            col,
+        );
+        rp.text(
+            Pos2::new(rr.right() - 12.0, rr.center().y),
+            Align2::RIGHT_CENTER,
+            &row.keys,
+            small.clone(),
+            if row.enabled || !dim_disabled_keys {
+                c.dim
+            } else {
+                mix(c.dim, c.pop, 0.5)
+            },
+        );
+        let resp = ui.interact(shown, Id::unique((id, i)), Sense::click());
+        if resp.hovered() && row.enabled {
+            out.hovered = Some(i);
+        }
+        if resp.clicked() && row.enabled {
+            out.clicked = Some(i);
+        }
+    }
+    // Arrows where there's more; resting the pointer on one scrolls that way.
+    for (on, ar, dir) in [(up, up_r, -1.0), (down, down_r, 1.0)] {
+        if !on {
+            continue;
+        }
+        let a = ar.center();
+        let t = 4.0 * dir;
+        p.add(egui::Shape::convex_polygon(
+            vec![
+                Pos2::new(a.x - 5.0, a.y - t / 2.0),
+                Pos2::new(a.x + 5.0, a.y - t / 2.0),
+                Pos2::new(a.x, a.y + t / 2.0 + t / 4.0),
+            ],
+            c.dim,
+            Stroke::NONE,
+        ));
+        let resp = ui.interact(ar, Id::unique((id, "arrow", dir as i32)), Sense::hover());
+        if resp.hovered() {
+            let dt = ui.ctx().input(|i| i.stable_dt).min(0.1);
+            out.scroll = (out.scroll + dir * 400.0 * dt).clamp(0.0, max_scroll);
+            ui.ctx().request_repaint();
+        }
+    }
+    out
 }

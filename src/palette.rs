@@ -82,7 +82,10 @@ pub struct Palette {
     pub items: Vec<Item>,
     pub shown: Vec<(usize, Vec<usize>)>,
     pub sel: usize,
+    /// The first row shown. The wheel moves it on its own; moving the selection brings
+    /// that into view (`follow`).
     pub scroll: usize,
+    pub follow: bool,
     /// (buffer index, cursor, scroll_y) to restore when a previewing palette is cancelled.
     pub origin: Option<(usize, Pos, usize)>,
     pub loading: bool,
@@ -117,6 +120,7 @@ impl Palette {
             items: vec![],
             shown: vec![],
             sel: 0,
+            follow: true,
             scroll: 0,
             origin: None,
             loading: false,
@@ -189,6 +193,7 @@ impl Palette {
         let needle = self.needle().to_string();
         self.sel = 0;
         self.scroll = 0;
+        self.follow = true;
         if needle.is_empty() {
             self.narrow = None;
             self.shown = (0..self.items.len().min(5000))
@@ -274,5 +279,6 @@ impl Palette {
             s = s.clamp(0, n - 1);
         }
         self.sel = s as usize;
+        self.follow = true;
     }
 }

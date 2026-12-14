@@ -33,16 +33,21 @@ impl Gui {
         let font = FontId::proportional(11.0);
         let mut x = r.left() + 8.0;
         let in_panel = self.app.panel_terminals();
-        let mut tabs: Vec<(PanelTab, String)> = self
+        // Terminal tabs: (tab, label, the full title for the hover text).
+        let mut tabs: Vec<(PanelTab, String, Option<String>)> = self
             .app
             .terminals
             .iter()
             .filter(|t| in_panel.contains(&t.id))
             .enumerate()
             .map(|(i, t)| {
+                let title = t.title();
+                let short = keep_end(&title, TERM_TITLE_CHARS);
+                let full = (short != title).then_some(title);
                 (
                     PanelTab::Terminal(t.id),
-                    format!("TERMINAL {}: {}", i + 1, t.title()),
+                    format!("TERMINAL {}: {short}", i + 1),
+                    full,
                 )
             })
             .collect();
@@ -54,13 +59,13 @@ impl Gui {
             } else {
                 format!("PROBLEMS {}", errs + warns)
             },
+            None,
         ));
-        tabs.push((PanelTab::Console, "CONSOLE".into()));
+        tabs.push((PanelTab::Console, "CONSOLE".into(), None));
         let mut clicked = None;
         let mut close: Option<usize> = None;
         let mut context: Option<(PanelTab, Pos2)> = None;
-        for (tab, label) in &tabs {
-            let label: String = label.chars().take(36).collect();
+        for (tab, label, full_title) in &tabs {
             let is_term = matches!(tab, PanelTab::Terminal(_));
             let w = ui
                 .ctx()
@@ -113,7 +118,7 @@ impl Gui {
             p.text(
                 Pos2::new(tr.left() + 10.0, tr.center().y),
                 Align2::LEFT_CENTER,
-                &label,
+                label,
                 font.clone(),
                 col,
             );
@@ -126,6 +131,9 @@ impl Gui {
                     0.0,
                     c.accent,
                 );
+            }
+            if let Some(full) = full_title {
+                resp.clone().on_hover_text(full);
             }
             // Switch on press; the × closes on release.
             if pressed(ui, &resp) && !on_x {
@@ -767,5 +775,36 @@ impl Gui {
         if ir.clicked() {
             self.app.focus = Focus::Console;
         }
+    }
+}
+
+/// How much of a terminal's title its panel tab shows.
+const TERM_TITLE_CHARS: usize = 40;
+
+/// A title cut to `max` characters from its end: shells put the current folder last
+/// ("user@host:~/src/app"), and that end is what tells terminals apart.
+fn keep_end(title: &str, max: usize) -> String {
+    let n = title.chars().count();
+    if n <= max {
+        return title.to_string();
+    }
+    let tail: String = title.chars().skip(n - (max - 1)).collect();
+    format!("…{tail}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::keep_end;
+
+    #[test]
+    fn long_terminal_titles_keep_their_end() {
+        assert_eq!(keep_end("bash", 40), "bash");
+        let t = "me@host:/home/me/src/some/deeply/nested/workspace/project";
+        let short = keep_end(t, 40);
+        assert_eq!(short.chars().count(), 40);
+        assert!(
+            short.starts_with('…') && short.ends_with("/workspace/project"),
+            "{short}"
+        );
     }
 }

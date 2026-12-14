@@ -12,7 +12,7 @@ impl App {
         self.hover = None;
         self.tree
             .set_roots(self.project.folders.clone(), self.show_hidden);
-        let cur = self.buf().and_then(|b| b.path.clone());
+        let cur = self.tab_file();
         if let Some(p) = cur
             && self.tree_revealed.as_ref() != Some(&p)
         {

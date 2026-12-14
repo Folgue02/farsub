@@ -13,6 +13,15 @@
   As…, and Save As (also Save on an untitled file). The typed prompt with Tab completion
   stays available as "File: Open Path… (type it)". Open Folder has no default key
   (Cmd+O used to open a folder or a file in one typed prompt).
+- **No file chooser** (decided 2026-12-14): on Linux the dialogs come from the desktop
+  portal (xdg-desktop-portal with a backend that has a file chooser, like -gtk or -kde),
+  else from `zenity`. With neither, every request (open, save, add folder, install a
+  package or grammar, search in a folder) asks for a typed path instead, in the prompt
+  with Tab completion, titled "… (no system file chooser found)"; the console says once
+  what to install. (Without the check the dialogs returned nothing, as if cancelled.)
+- An Alt+letter (or digit) that no binding takes types nothing on Windows/Linux (decided
+  2026-12-14: the system sends the plain letter there, so Alt+F used to type "f"). On
+  macOS it types what Option composes ("ƒ"). AltGr characters still type.
 - Cursor movement, selection and deletion are keymap commands (`move_word_left`,
   `select_to_line_end`, `delete_word_left`, … in `keymap.toml`) with platform defaults:
   macOS Option = word, Cmd = line/document, Ctrl+A/E = line start/end; Windows/Linux

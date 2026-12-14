@@ -227,8 +227,8 @@ pub(super) fn symbol_title(keyword: &str, rest: &str) -> Option<String> {
     (!name.is_empty()).then_some(name)
 }
 
-/// Commands that act on the focused group's current file.
-/// Commands that still do something while the current tab is a terminal.
+/// Commands that still do something while the current tab is a terminal or a Markdown
+/// preview: tab commands work in every tab, and a preview's file stands in for its own.
 pub(super) fn works_in_terminal_tab(cmd: Command) -> bool {
     use Command::*;
     if crate::commands::is_find_command(cmd) {
@@ -253,7 +253,19 @@ pub(super) fn works_in_terminal_tab(cmd: Command) -> bool {
                 | Format
                 | CodeActions
         )
-        || matches!(cmd, CloseBuffer | Copy | Cut | Paste | SelectAll)
+        || matches!(
+            cmd,
+            CloseBuffer
+                | Copy
+                | Cut
+                | Paste
+                | SelectAll
+                | CloseOtherTabs
+                | CloseTabsToRight
+                | CopyFilePath
+                | RevealInFileManager
+                | RevealInSidebar
+        )
 }
 
 pub(super) fn needs_buffer(cmd: Command) -> bool {
@@ -363,7 +375,7 @@ pub(super) fn reveal_in_file_manager(p: &Path) {
         });
         c
     };
-    if let Err(e) = cmd.spawn() {
+    if let Err(e) = crate::proc::spawn_and_forget(&mut cmd) {
         crate::log::warn("app", format!("couldn't open the file manager: {e}"));
     }
 }

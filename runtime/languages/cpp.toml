@@ -1,5 +1,6 @@
 name = "cpp"
 title = "C++"
-extensions = ["cc", "cpp", "cxx", "hpp", "hh", "hxx"]
+# .C and .H (capitals) are C++ on Unix; .c and .h are C.
+extensions = ["cc", "cpp", "cxx", "hpp", "hh", "hxx", "C", "H"]
 comment = "//"
 servers = ["clangd"]

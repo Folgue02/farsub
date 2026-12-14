@@ -14,30 +14,36 @@ impl Gui {
         let focused = self.app.focus == Focus::Sidebar && self.app.modal.is_none();
         let ui_font = FontId::proportional(UI_SIZE);
         let head = Rect::from_min_size(r.min, Vec2::new(r.width(), TAB_H));
-        p.text(
+        let head_font = FontId::proportional(11.0);
+        let label = p.text(
             Pos2::new(r.left() + 14.0, head.center().y),
             Align2::LEFT_CENTER,
             "FOLDERS",
-            FontId::proportional(11.0),
+            head_font.clone(),
             if focused { c.accent } else { c.dim },
         );
-        // No folder open (an empty window): no project name in the header.
+        // The project's name, right-aligned in the space after "FOLDERS", shortened with
+        // "…" when it doesn't fit (no folder open, an empty window: no name).
         let rootname = if self.app.project.folders.is_empty() && self.app.project.file.is_none() {
             String::new()
         } else {
             self.app.project.name()
         };
-        p.with_clip_rect(
-            head.shrink2(Vec2::new(70.0, 0.0))
-                .translate(Vec2::new(30.0, 0.0)),
-        )
-        .text(
-            Pos2::new(r.right() - 10.0, head.center().y),
-            Align2::RIGHT_CENTER,
-            rootname,
-            FontId::proportional(11.0),
-            c.dim,
-        );
+        let right = r.right() - 10.0;
+        let room = right - (label.right() + 16.0);
+        let width = |s: &str| {
+            ui.ctx()
+                .fonts_mut(|f| f.layout_no_wrap(s.to_string(), head_font.clone(), c.dim).size().x)
+        };
+        if let Some(name) = fit_end(&rootname, room, width) {
+            p.text(
+                Pos2::new(right, head.center().y),
+                Align2::RIGHT_CENTER,
+                name,
+                head_font,
+                c.dim,
+            );
+        }
         let list = Rect::from_min_max(
             Pos2::new(r.left(), head.bottom()),
             Pos2::new(r.right() - 1.0, r.bottom()),
@@ -239,5 +245,44 @@ impl Gui {
             self.app
                 .open_context_menu(crate::menu::ContextKind::Sidebar, (pos.x, pos.y));
         }
+    }
+}
+
+/// `text` as it fits in `room` points (`width` measures): whole, else cut at the end
+/// with "…"; `None` when not even one character and the "…" fit.
+fn fit_end(text: &str, room: f32, width: impl Fn(&str) -> f32) -> Option<String> {
+    if text.is_empty() {
+        return None;
+    }
+    if width(text) <= room {
+        return Some(text.to_string());
+    }
+    let chars: Vec<char> = text.chars().collect();
+    // The longest prefix that fits with the "…" (widths grow with length: bisect).
+    let (mut lo, mut hi) = (0, chars.len());
+    while lo < hi {
+        let mid = (lo + hi).div_ceil(2);
+        let s: String = chars[..mid].iter().collect::<String>() + "…";
+        if width(&s) <= room {
+            lo = mid;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    (lo > 0).then(|| chars[..lo].iter().collect::<String>().trim_end().to_string() + "…")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fit_end;
+
+    #[test]
+    fn project_name_fits_the_sidebar_header() {
+        // One point per character.
+        let w = |s: &str| s.chars().count() as f32;
+        assert_eq!(fit_end("app", 10.0, w).as_deref(), Some("app"));
+        assert_eq!(fit_end("my-long-project", 8.0, w).as_deref(), Some("my-long…"));
+        assert_eq!(fit_end("abc", 1.0, w), None);
+        assert_eq!(fit_end("", 50.0, w), None);
     }
 }

@@ -15,3 +15,8 @@
 - Each file is a two-line row: its icon, the file name larger and bold,
   and the path below it in a smaller dim font. Fuzzy-match characters are highlighted in
   both lines. Switch Open File uses the same rows.
+- Every palette (Goto Anything, the Command Palette, symbols, themes…) shows up to 12
+  rows (9 file rows). The wheel scrolls the list without moving the selection, and a
+  thin bar at the right shows where you are (decided 2026-12-14; the list used to follow
+  the selection only). Moving the selection with the keys brings it into view; typing
+  starts again at the top.

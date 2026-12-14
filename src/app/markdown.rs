@@ -3,24 +3,29 @@
 //! A preview is a view tab (`Buffer::preview`), drawn by the GUI from its file's tab
 //! while that's open (so it follows edits as they're typed), else from the file on disk.
 //! It lives on its own: closing the file's tab leaves it open, and reopening the file
-//! links them again. It isn't kept in the session.
+//! links them again. The session keeps it (the file it shows, its group and place).
 
 use super::*;
 use crate::editor::Preview;
 
 impl App {
-    /// Markdown: Open Preview (in the same group) / Open Preview to the Side (in the next
-    /// group, adding a column if needed; the file keeps focus). Open Preview in a preview
-    /// tab goes to its file, opening it if it was closed. A file's preview is reused, moved
-    /// where asked.
+    /// Markdown: Open Preview turns the file's tab into its preview, in place; run again
+    /// in the preview, it turns back into the file, caret and scroll where they were. (A
+    /// file with unsaved changes keeps its tab: its preview opens beside it.)
+    /// Open Preview to the Side shows the preview in the next group, adding a column if
+    /// needed; the file keeps focus. A file's preview is reused, moved where asked.
     pub fn open_markdown_preview(&mut self, side: bool) {
         self.link_markdown_previews();
         let Some(b) = self.buf() else { return };
-        let si = match &b.preview {
+        let in_preview = b.preview.clone();
+        if in_preview.is_some() && !side {
+            return self.preview_to_file(self.cur);
+        }
+        let si = match in_preview {
             Some(p) => match self.buf_index(p.src) {
                 Some(si) => si,
                 None => {
-                    // The file's tab is closed: reopen it.
+                    // To the side from a preview whose file's tab is closed: reopen it.
                     let Some(path) = p.path.clone() else { return };
                     if self.open_file(&path, true).is_none() {
                         return;
@@ -30,22 +35,11 @@ impl App {
                     else {
                         return;
                     };
-                    if !side {
-                        self.set_cur(si);
-                        self.focus = Focus::Editor;
-                        return;
-                    }
                     si
                 }
             },
             None => self.cur,
         };
-        // Open Preview from a preview goes back to its file (the key toggles).
-        if !side && self.buf().is_some_and(|b| b.preview.is_some()) {
-            self.set_cur(si);
-            self.focus = Focus::Editor;
-            return;
-        }
         if !is_markdown(&self.buffers[si]) {
             self.msg("Markdown preview is for Markdown files");
             return;
@@ -62,29 +56,25 @@ impl App {
         {
             Some(pi) => pi,
             None => {
-                let bid = self.next_buf_id;
-                self.next_buf_id += 1;
-                let mut p = Buffer::from_text(bid, None, "", HlCache::new(String::new()));
-                p.read_only = true;
-                p.preview = Some(Preview {
-                    src: src_id,
-                    path: self.buffers[si].path.clone(),
-                    trail: Vec::new(),
-                });
-                p.group = src_group;
-                self.buffers.push(p);
-                self.buffers.len() - 1
+                let path = self.buffers[si].path.clone();
+                self.push_preview(src_id, path, src_group)
             }
         };
         self.markdown_preview_titles();
         if !side {
             let pid = self.buffers[pi].id;
+            if self.buffers[si].path.is_some() && !self.buffers[si].modified {
+                return self.file_to_preview(si, pid);
+            }
             if self.buffers[pi].group != src_group {
                 self.set_cur(pi);
                 self.move_to_group(src_group);
             }
             if let Some(pi) = self.buf_index(pid) {
                 self.set_cur(pi);
+            }
+            if self.buffers[si].modified {
+                self.msg("Unsaved changes: the preview opens beside the file");
             }
             return;
         }
@@ -107,6 +97,89 @@ impl App {
             self.set_cur(si);
         }
         self.focus = Focus::Editor;
+    }
+
+    /// A new preview tab for a file (buffer `src`, or `NO_SOURCE`) at the end of group `g`;
+    /// returns its index.
+    pub(super) fn push_preview(&mut self, src: usize, path: Option<PathBuf>, g: usize) -> usize {
+        let bid = self.next_buf_id;
+        self.next_buf_id += 1;
+        let mut p = Buffer::from_text(bid, None, "", HlCache::new(String::new()));
+        p.read_only = true;
+        p.preview = Some(Preview {
+            src,
+            path,
+            trail: Vec::new(),
+            back: None,
+        });
+        p.group = g;
+        self.buffers.push(p);
+        self.buffers.len() - 1
+    }
+
+    /// Put buffer `from` in buffer `to`'s place (its group, its spot among the tabs, its
+    /// pin), close `to`, and show `from`. The closed tab isn't offered by Reopen Closed.
+    fn take_place(&mut self, from: usize, to: usize) {
+        let (from_id, to_id) = (self.buffers[from].id, self.buffers[to].id);
+        let mut b = self.buffers.remove(from);
+        let Some(at) = self.buf_index(to_id) else { return };
+        b.group = self.buffers[at].group;
+        b.pinned = self.buffers[at].pinned;
+        self.buffers.insert(at, b);
+        let Some(old) = self.buf_index(to_id) else { return };
+        let closed = self.closed.len();
+        self.cur = old;
+        self.close_buffer_at(old);
+        self.closed.truncate(closed);
+        if let Some(i) = self.buf_index(from_id) {
+            self.set_cur(i);
+        }
+        self.focus = Focus::Editor;
+    }
+
+    /// The file's tab becomes preview `pid` (remembering the caret for the way back).
+    fn file_to_preview(&mut self, si: usize, pid: usize) {
+        let src = &self.buffers[si];
+        let back = src.path.clone().map(|path| crate::editor::PreviewBack {
+            path,
+            cursor: src.cursor,
+            anchor: src.anchor,
+            scroll: (src.scroll_y, src.scroll_x),
+        });
+        let Some(pi) = self.buf_index(pid) else { return };
+        if let Some(p) = self.buffers[pi].preview.as_mut() {
+            p.back = back;
+        }
+        self.take_place(pi, si);
+        self.markdown_preview_titles();
+    }
+
+    /// Open Preview in a preview: back to the file it shows. An open tab of the file is
+    /// just focused; otherwise the file opens in the preview's place.
+    fn preview_to_file(&mut self, pi: usize) {
+        let Some(p) = self.buffers[pi].preview.clone() else { return };
+        if let Some(si) = self.buf_index(p.src) {
+            self.set_cur(si);
+            self.focus = Focus::Editor;
+            return;
+        }
+        let Some(path) = p.path.clone() else { return };
+        let pid = self.buffers[pi].id;
+        let Some(si) = self.open_file(&path, false) else { return };
+        let fid = self.buffers[si].id;
+        if let Some(back) = p.back.as_ref().filter(|b| b.path == path) {
+            let b = &mut self.buffers[si];
+            b.cursor = b.clamp(back.cursor);
+            b.anchor = back.anchor.map(|a| b.clamp(a));
+            b.want_col = b.cursor.col;
+            b.scroll_y = back.scroll.0.min(b.lines.len().saturating_sub(1));
+            b.scroll_x = back.scroll.1;
+        }
+        let (Some(si), Some(pi)) = (self.buf_index(fid), self.buf_index(pid)) else {
+            return;
+        };
+        self.take_place(si, pi);
+        self.markdown_preview_titles();
     }
 
     /// Keep each preview pointing at its file: follow the open tab's path (Save As), and

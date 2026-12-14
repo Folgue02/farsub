@@ -449,7 +449,7 @@ impl Gui {
             }
         }
         let mut hscrolled = false;
-        if resp.contains_pointer() {
+        if resp.contains_pointer() && !pointer_on_popup(ui) {
             let d = ui.ctx().input(|i| i.smooth_scroll_delta);
             if d.y != 0.0 {
                 // Smooth: scroll by pixels; whole rows carry into the line position.

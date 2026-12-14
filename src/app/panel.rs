@@ -279,7 +279,16 @@ impl App {
             FocusNextGroup,
             SwitchBuffer,
         ];
-        if let Some(cmd) = self.keymap.lookup(k, Ctx::Global)
+        // Off macOS the app's shortcuts are Ctrl keys too, and Ctrl+letter is the shell's
+        // (Ctrl+P previous command, Ctrl+E end of line…): those reach the shell, never a
+        // shortcut. F1 / Ctrl+Shift+P and Ctrl+` still work from the terminal.
+        let shell_key = !cfg!(target_os = "macos")
+            && k.ctrl
+            && !k.shift
+            && !k.alt
+            && matches!(k.code, KeyCode::Char(c) if c.is_ascii_alphabetic());
+        if !shell_key
+            && let Some(cmd) = self.keymap.lookup(k, Ctx::Global)
             && (k.sup || ALWAYS.contains(&cmd) || (in_tab && IN_TAB.contains(&cmd)))
         {
             self.run(cmd);

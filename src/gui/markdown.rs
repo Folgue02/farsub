@@ -184,12 +184,14 @@ impl Gui {
         self.preview_links(ui.ctx(), first_cmd, pid, pv.path.as_deref());
     }
 
-    /// Links clicked in the preview: a Markdown file opens in the preview, another local
-    /// file opens in its app (the link made absolute), a missing one says so; web links
-    /// go to the browser untouched.
+    /// Links clicked in the preview: a Markdown file opens in the preview (with
+    /// breadcrumbs), another text file in an editor tab (decided 2026-12-14; it used to
+    /// open in its app), anything else local (an image, a PDF, a folder) in its app (the
+    /// link made absolute), a missing one says so; web links go to the browser untouched.
     fn preview_links(&mut self, ctx: &egui::Context, from: usize, pid: usize, file: Option<&Path>) {
         let dir = file.and_then(Path::parent).map(Path::to_path_buf);
         let mut follow = None;
+        let mut edit = None;
         let mut missing = None;
         let mut anchor = None;
         ctx.output_mut(|o| {
@@ -215,6 +217,8 @@ impl Gui {
                         missing = Some(path);
                     } else if is_markdown_path(&path) {
                         follow = Some(path);
+                    } else if path.is_file() && crate::encoding::file_looks_text(&path) {
+                        edit = Some(path);
                     } else if let Ok(abs) = url::Url::from_file_path(&path) {
                         u.url = abs.to_string();
                         i += 1;
@@ -228,6 +232,9 @@ impl Gui {
         });
         if let Some(path) = follow {
             self.app.markdown_preview_follow(pid, path);
+        }
+        if let Some(path) = edit {
+            self.app.open_file(&path, true);
         }
         if let Some(a) = anchor.filter(|_| missing.is_none()) {
             self.md_anchor.insert(pid, a);

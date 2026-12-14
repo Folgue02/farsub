@@ -111,7 +111,7 @@ pub fn reveal(dir: &Path) {
     } else {
         "xdg-open"
     };
-    let _ = std::process::Command::new(opener).arg(dir).spawn();
+    let _ = crate::proc::spawn_and_forget(std::process::Command::new(opener).arg(dir));
 }
 
 #[cfg(test)]

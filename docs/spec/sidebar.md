@@ -18,7 +18,11 @@
   own, git, a build) appear in the open folders without a refresh, about 150 ms later;
   a burst of changes (a checkout, a build) lists each folder once. Only open folders are
   listed again; the old entries stay on screen until the new listing is in. A changed
-  `.gitignore` refreshes the whole tree (what's dimmed can change below it). On macOS and
+  `.gitignore` refreshes the whole tree (what's dimmed can change below it). Reading a
+  file is not a change, nor are new times or permissions (decided 2026-12-14: on Linux
+  inotify reports reads, and listing a folder reads its `.gitignore`, so the tree
+  refreshed itself without end, and folders wouldn't close since each refresh cut their
+  closing short; a refresh now finishes a folder's closing). On macOS and
   Windows each project folder is watched as a whole; on Linux each open folder is
   watched on its own (watching a whole tree there costs one watch per subfolder).
   Folders that can't be watched (network drives often report nothing; the system's

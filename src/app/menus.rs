@@ -20,6 +20,12 @@ impl App {
             MoveTerminalToEditor => self.terminal_shown().is_some(),
             MoveTerminalToPanel => term_tab,
             CloseTerminal => self.active_terminal().is_some() || self.terminal_shown().is_some(),
+            // A preview's file stands in for the tab's own.
+            CopyFilePath | RevealInFileManager => {
+                (self.focus == Focus::Sidebar && self.tree.selected_path().is_some())
+                    || self.tab_file().is_some()
+            }
+            RevealInSidebar if view_tab => self.tab_file().is_some(),
             c if view_tab && !works_in_terminal_tab(c) => false,
             // Text commands edit the focused input (find, palette, console line…).
             c if crate::lineedit::accepts(c) && self.has_input() => true,
@@ -39,10 +45,6 @@ impl App {
             FocusGroup4 if self.layout < 4 => false,
             MoveToGroup1 | MoveToGroup2 | MoveToGroup3 | MoveToGroup4 => has_buf,
             FocusNextGroup => self.layout > 1,
-            CopyFilePath | RevealInFileManager => {
-                (self.focus == Focus::Sidebar && self.tree.selected_path().is_some())
-                    || self.buf().is_some_and(|b| b.path.is_some())
-            }
             ClearTerminal => self.active_terminal().is_some(),
             Copy | Paste | SelectAll => has_buf,
             SwitchBuffer => !self.buffers.is_empty(),

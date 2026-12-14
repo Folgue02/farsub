@@ -1139,6 +1139,58 @@ fn workspace_restores_session_with_hot_exit() {
     shot(&mut h2, "workspace_restored");
 }
 
+/// Markdown previews come back with the session: one to the side of its file (linked to
+/// it again), and one that took its file's tab, which still turns back into the file.
+#[test]
+fn workspace_restores_markdown_previews() {
+    use crate::commands::Command;
+    use egui_kittest::kittest::Queryable;
+    let d = project(
+        "wsmd",
+        &[("a.md", "# Alpha Doc\n"), ("b.md", "# Beta Doc\n")],
+    );
+    let proj = || crate::project::Project::from_folders(vec![d.clone()]);
+    let mut h = project_harness(proj(), test_config(&d));
+    h.state_mut().app.open_file(&d.join("a.md"), true);
+    h.state_mut().app.run(Command::MarkdownPreviewSide);
+    h.state_mut().app.open_file(&d.join("b.md"), true);
+    h.state_mut().app.run(Command::MarkdownPreview);
+    steps(&mut h, 2);
+    h.state_mut().app.run(Command::Quit);
+
+    let mut h2 = project_harness(proj(), test_config(&d));
+    h2.state_mut().app.restore_workspace();
+    steps(&mut h2, 3);
+    let app = &h2.state().app;
+    assert_eq!(app.layout, 2);
+    let names: Vec<_> = (0..2)
+        .map(|g| {
+            (app.group_tabs(g).iter())
+                .map(|&i| app.buffers[i].title.clone().unwrap_or_else(|| app.buffers[i].name()))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    assert_eq!(
+        names,
+        vec![
+            vec!["a.md".to_string(), "Preview b.md".to_string()],
+            vec!["Preview a.md".to_string()],
+        ]
+    );
+    // The side preview is linked to a.md's tab again; the second column shows it.
+    let a = app.buffers.iter().position(|b| b.path.as_deref() == Some(d.join("a.md").as_path())).unwrap();
+    let pa = app.group_shown(1).unwrap();
+    assert_eq!(app.buffers[pa].preview.as_ref().unwrap().src, app.buffers[a].id);
+    assert!(h2.query_by_label_contains("Alpha Doc").is_some(), "the side preview is drawn");
+    // The other still turns back into its file.
+    let pb = h2.state().app.group_tabs(0)[1];
+    h2.state_mut().app.set_cur(pb);
+    h2.state_mut().app.run(Command::MarkdownPreview);
+    let app = &h2.state().app;
+    assert_eq!(app.buffers[app.cur].path.as_deref(), Some(d.join("b.md").as_path()));
+    assert_eq!(app.group_tabs(0).len(), 2);
+}
+
 #[test]
 fn switch_save_and_edit_projects() {
     let d = project(
@@ -1619,6 +1671,41 @@ fn terminal_panel_runs_a_shell() {
         .app
         .run(crate::commands::Command::CloseTerminal);
     assert_eq!(h.state().app.terminals.len(), 1);
+}
+
+/// Off macOS the app's shortcuts are Ctrl keys, but Ctrl+letter in a terminal is the
+/// shell's: Ctrl+P (Goto Anything) and Ctrl+E (Switch Buffer) reach the program running
+/// there. Ctrl+Shift+P still opens the command palette.
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn ctrl_letters_reach_the_shell() {
+    let d = project("termkeys", &[("a.txt", "x\n")]);
+    let mut h = harness(&d);
+    h.state_mut().app.open_file(&d.join("a.txt"), true);
+    steps(&mut h, 2);
+    press(&mut h, Modifiers::CTRL, Key::Backtick);
+    assert_eq!(h.state().app.focus, Focus::Terminal);
+    let screen = |g: &Gui| g.app.terminals[0].with_screen(|s| s.contents());
+    // `cat -v` shows the control characters it receives as ^P, ^E.
+    typ(&mut h, "cat -v");
+    press(&mut h, Modifiers::NONE, Key::Enter);
+    std::thread::sleep(Duration::from_millis(400));
+    press(&mut h, Modifiers::CTRL, Key::P);
+    press(&mut h, Modifiers::CTRL, Key::E);
+    assert!(h.state().app.modal.is_none(), "no palette opened");
+    assert_eq!(h.state().app.focus, Focus::Terminal);
+    press(&mut h, Modifiers::NONE, Key::Enter);
+    assert!(
+        wait(&mut h, 10, |g| screen(g).contains("^P^E")),
+        "{}",
+        screen(h.state())
+    );
+    press(&mut h, Modifiers::CTRL, Key::D);
+    press(&mut h, Modifiers::CTRL | Modifiers::SHIFT, Key::P);
+    assert!(
+        h.state().app.modal.is_some(),
+        "Ctrl+Shift+P still opens the palette"
+    );
 }
 
 #[test]
@@ -2572,6 +2659,38 @@ fn word_wrap_rows_movement_and_toggle() {
     assert_eq!(ws.buffers[0].word_wrap, Some(false));
 }
 
+/// An Alt+letter no shortcut takes: on macOS Option composes a character, which is typed;
+/// elsewhere the system sends the plain letter, which must not be typed.
+#[test]
+fn unbound_alt_letter_types_only_on_macos() {
+    let d = project("altletter", &[("a.txt", "x\n")]);
+    let mut h = harness(&d);
+    h.state_mut().app.open_file(&d.join("a.txt"), true);
+    steps(&mut h, 2);
+    // A real keyboard sends the key and the text it typed in the same frame.
+    let typed = if cfg!(target_os = "macos") { "ƒ" } else { "f" };
+    // (h.event would deliver them one frame each.)
+    let input = h.input_mut();
+    input.events.push(Event::Key {
+        key: Key::F,
+        physical_key: Some(Key::F),
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::ALT,
+    });
+    input.events.push(Event::Text(typed.into()));
+    steps(&mut h, 2);
+    let want = if cfg!(target_os = "macos") {
+        "ƒx\n"
+    } else {
+        "x\n"
+    };
+    assert_eq!(h.state().app.buf().unwrap().text(), want);
+    // Without Alt the letter is typed as usual.
+    typ(&mut h, "f");
+    assert!(h.state().app.buf().unwrap().text().contains('f'));
+}
+
 #[test]
 fn input_boxes_edit_like_the_editor() {
     let d = project("inputs", &[("a.txt", "some text\n")]);
@@ -3348,6 +3467,45 @@ fn open_and_save_go_through_the_system_file_picker() {
     // Cancelling the dialog changes nothing.
     h.state_mut().app.untitled_for_test("x");
     press(&mut h, CMD, Key::S);
+    assert!(h.state().app.buf().unwrap().path.is_none());
+}
+
+/// Linux without a portal file chooser or zenity: the dialogs would silently return
+/// nothing, so Open and Save ask for a typed path instead.
+#[test]
+fn no_system_file_picker_asks_for_a_typed_path() {
+    let d = project("nopicker", &[("a.txt", "hello\n")]);
+    let mut h = harness(&d);
+    steps(&mut h, 2);
+    h.state_mut().app.test_no_picker = true;
+    let prompt = |h: &Harness<'static, Gui>| match &h.state().app.modal {
+        Some(Modal::Prompt(p)) => Some(p.input.text().to_string()),
+        _ => None,
+    };
+    // Cmd+O: a prompt starting in the project folder; Tab completes, Enter opens.
+    press(&mut h, CMD, Key::O);
+    let start = prompt(&h).expect("a typed-path prompt");
+    assert!(start.ends_with('/'), "{start}");
+    typ(&mut h, "a.t");
+    press(&mut h, Modifiers::NONE, Key::Tab);
+    assert!(prompt(&h).unwrap().ends_with("a.txt"), "{:?}", prompt(&h));
+    press(&mut h, Modifiers::NONE, Key::Enter);
+    assert_eq!(h.state().app.buf().unwrap().name(), "a.txt");
+    assert!(h.state().app.modal.is_none());
+    // Saving an untitled file: the typed path is where it's written.
+    h.state_mut().app.untitled_for_test("new text");
+    press(&mut h, CMD, Key::S);
+    assert!(prompt(&h).is_some());
+    typ(&mut h, "sub/new.txt");
+    press(&mut h, Modifiers::NONE, Key::Enter);
+    assert_eq!(
+        std::fs::read_to_string(d.join("sub/new.txt")).unwrap(),
+        "new text"
+    );
+    // Escape cancels: nothing is saved.
+    h.state_mut().app.untitled_for_test("x");
+    press(&mut h, CMD, Key::S);
+    press(&mut h, Modifiers::NONE, Key::Escape);
     assert!(h.state().app.buf().unwrap().path.is_none());
 }
 
@@ -5881,8 +6039,12 @@ fn markdown_preview_follows_links_with_breadcrumbs() {
     assert!(y2 < 400.0, "opened at the heading: {y2}");
     h.state_mut().app.markdown_preview_back(pid, 2);
     steps(&mut h, 2);
-    // README.md is open in a tab: the preview is linked to it again (live edits).
-    let src = h.state().app.buffers.iter().find(|b| b.path.as_deref() == Some(d.join("README.md").as_path())).unwrap().id;
+    // Open Preview turned README.md's tab into the preview; reopened, the preview is
+    // linked to it again (live edits).
+    assert!(h.state().app.buffers.iter().all(|b| b.preview.is_some()));
+    h.state_mut().app.open_file(&d.join("README.md"), false);
+    h.state_mut().app.run(Command::MarkdownPreview);
+    let src = h.state().app.buffers.iter().find(|b| b.preview.is_none() && b.path.as_deref() == Some(d.join("README.md").as_path())).unwrap().id;
     assert_eq!(preview(&h).src, src);
 }
 
@@ -5895,19 +6057,39 @@ fn markdown_preview() {
         &[("README.md", "# Big Title\n\nSome *text* and `code`.\n\n- one\n- two\n\n| Key | Command | Notes | Count |\n|-----|:-------:|-------|------:|\n| Cmd+Shift+V | Open Preview | a **tab** | 1 |\n| Cmd+Alt+V | Preview to the Side | next [column](b.md), `much` longer text here | 22 |\n| F1 | Help | none | 333 |\n\nAfter the table.\n"), ("a.txt", "hi\n")],
     );
     let mut h = harness(&d);
+    h.state_mut().app.open_file(&d.join("a.txt"), true);
     h.state_mut().app.open_file(&d.join("README.md"), true);
+    h.state_mut().app.open_file(&d.join("a.txt"), false);
     steps(&mut h, 3);
-    let src = h.state().app.buffers[h.state().app.cur].id;
-    let preview = |h: &Harness<'static, Gui>| {
-        h.state().app.buffers.iter().position(|b| b.preview.as_ref().is_some_and(|p| p.src == src))
+    let readme = d.join("README.md");
+    let file_tab = |h: &Harness<'static, Gui>| {
+        (h.state().app.buffers.iter())
+            .position(|b| b.preview.is_none() && b.path.as_deref() == Some(readme.as_path()))
     };
-    // Open Preview: a tab in the same group, titled after the file, rendering it.
+    let preview = |h: &Harness<'static, Gui>| {
+        (h.state().app.buffers.iter())
+            .position(|b| b.preview.as_ref().is_some_and(|p| p.path.as_deref() == Some(readme.as_path())))
+    };
+    // README.md is the middle tab (a.txt was opened again after it, as a no-op).
+    let at = file_tab(&h).unwrap();
+    assert_eq!(at, 1);
+    h.state_mut().app.set_cur(at);
+    h.state_mut().app.buffers[at].cursor = crate::editor::Pos { line: 2, col: 5 };
+    // Open Preview: the file's tab turns into the preview, in the same place, titled
+    // after the file and rendering it.
     h.state_mut().app.run(Command::MarkdownPreview);
     steps(&mut h, 3);
     let i = preview(&h).expect("a preview tab");
+    assert_eq!(i, at, "in the file's place");
+    assert!(file_tab(&h).is_none(), "the file's tab became the preview");
+    assert_eq!(h.state().app.buffers.len(), 2);
     assert_eq!(h.state().app.cur, i);
     assert_eq!(h.state().app.buffers[i].group, 0);
     assert_eq!(h.state().app.buffers[i].title.as_deref(), Some("Preview README.md"));
+    assert!(
+        !h.state().app.capture_workspace().closed.contains(&readme),
+        "not offered by Reopen Closed File"
+    );
     assert!(h.query_by_label_contains("Big Title").is_some(), "the heading is drawn");
     // Tables are drawn cell by cell, inline styles and links included.
     assert!(h.query_by_label("Count").is_some(), "a header cell");
@@ -5943,11 +6125,28 @@ fn markdown_preview() {
     // Typing and editing commands do nothing there.
     typ(&mut h, "x");
     h.state_mut().app.run(Command::Undo);
-    let si = h.state().app.buf_index_of(src).unwrap();
-    assert_eq!(h.state().app.buffers[si].lines[0], "# Big Title");
-    // Again from the preview: back to the file.
+    assert!(std::fs::read_to_string(&readme).unwrap().starts_with("# Big Title\n"));
+    assert!(file_tab(&h).is_none());
+    // Again from the preview: back to the file, in the same place, caret where it was.
     h.state_mut().app.run(Command::MarkdownPreview);
-    assert_eq!(h.state().app.cur, si);
+    let si = file_tab(&h).expect("the file is back");
+    assert_eq!((si, h.state().app.cur), (at, at));
+    assert!(preview(&h).is_none(), "the preview became the file again");
+    assert_eq!(
+        h.state().app.buffers[si].cursor,
+        crate::editor::Pos { line: 2, col: 5 }
+    );
+    let src = h.state().app.buffers[si].id;
+    // With unsaved changes the file keeps its tab: the preview opens beside it.
+    h.state_mut().app.buffers[si].modified = true;
+    h.state_mut().app.run(Command::MarkdownPreview);
+    let pi = preview(&h).expect("a preview beside the file");
+    assert_eq!(h.state().app.cur, pi);
+    assert!(file_tab(&h).is_some());
+    h.state_mut().app.run(Command::MarkdownPreview);
+    assert_eq!(h.state().app.cur, h.state().app.buf_index_of(src).unwrap());
+    let si = h.state().app.buf_index_of(src).unwrap();
+    h.state_mut().app.buffers[si].modified = false;
     // To the Side: the same preview moves to a new column; the file keeps focus.
     h.state_mut().app.run(Command::MarkdownPreviewSide);
     steps(&mut h, 3);
@@ -5965,8 +6164,11 @@ fn markdown_preview() {
     steps(&mut h, 3);
     assert!(h.query_by_label_contains("Fresh paragraph").is_some(), "the preview follows edits");
     shot(&mut h, "markdown_preview_side");
-    // Not kept in the session.
-    assert!(h.state().app.capture_workspace().buffers.iter().all(|b| b.path.is_some()));
+    // Kept in the session, as a preview of the file in its group.
+    let ws = h.state().app.capture_workspace();
+    assert!(
+        (ws.buffers.iter()).any(|b| b.preview && b.group == 1 && b.path.as_deref() == Some(readme.as_path()))
+    );
     // Closing the file leaves its preview, now showing the file on disk (the unsaved
     // edit is gone) and following changes made to it there.
     let si = h.state().app.buf_index_of(src).unwrap();
@@ -5982,21 +6184,28 @@ fn markdown_preview() {
     assert!(wait(&mut h, 5, |_| true));
     steps(&mut h, 2);
     assert!(h.query_by_label_contains("Changed On Disk").is_some(), "re-read from disk");
-    // Open Preview there reopens the file, and the two are linked again.
+    // Reopening the file links the two again.
     let pid = h.state().app.buffers[i].id;
+    let ri = h.state_mut().app.open_file(&readme, false).unwrap();
+    let rid = h.state().app.buffers[ri].id;
+    h.state_mut().app.run(Command::MarkdownPreview);
     let pi = h.state().app.buf_index_of(pid).unwrap();
+    assert_eq!(h.state().app.buffers[pi].preview.as_ref().unwrap().src, rid);
+    h.state_mut().app.close_buffer_at_for_test(ri);
+    // Open Preview in the preview, with the file closed: the file opens in its place.
+    let pi = h.state().app.buf_index_of(pid).unwrap();
+    let group = h.state().app.buffers[pi].group;
     h.state_mut().app.set_cur(pi);
     h.state_mut().app.run(Command::MarkdownPreview);
     steps(&mut h, 2);
     let reopened = &h.state().app.buffers[h.state().app.cur];
-    assert_eq!(reopened.path.as_deref(), Some(d.join("README.md").as_path()));
-    let rid = reopened.id;
-    let pi = h.state().app.buf_index_of(pid).unwrap();
-    assert_eq!(h.state().app.buffers[pi].preview.as_ref().unwrap().src, rid);
+    assert_eq!(reopened.path.as_deref(), Some(readme.as_path()));
+    assert_eq!(reopened.group, group);
+    assert!(h.state().app.buf_index_of(pid).is_none());
     // A file that isn't Markdown has no preview.
     h.state_mut().app.open_file(&d.join("a.txt"), true);
     h.state_mut().app.run(Command::MarkdownPreview);
-    assert_eq!(h.state().app.buffers.iter().filter(|b| b.preview.is_some()).count(), 1);
+    assert_eq!(h.state().app.buffers.iter().filter(|b| b.preview.is_some()).count(), 0);
     assert_eq!(h.state().app.status_message(), Some("Markdown preview is for Markdown files"));
 }
 
@@ -6075,4 +6284,323 @@ fn select_ui_font_previews_and_keeps_it_in_the_settings() {
     assert!(!cfg.contains("font_face"), "{cfg}");
     steps(&mut h, 3);
     assert_eq!(h.state().app.config.editor.ui_font, pick);
+}
+
+/// Clicking an open folder in the sidebar closes it (and clicking again opens it), with
+/// animations on, a file from inside it open, and a .gitignore: on Linux, reading the
+/// .gitignore to list the folder counted as a change, the refresh it caused listed it
+/// again, and each refresh cut the closing short, so folders never closed.
+#[test]
+fn sidebar_folder_closes_on_click() {
+    let d = project(
+        "collapse",
+        &[("src/a.rs", "fn a() {}\n"), ("b.txt", "b\n"), (".gitignore", "/target\n")],
+    );
+    let mut cfg = test_config(&d);
+    cfg.editor.animations = true;
+    let gui = Gui::headless(d.clone(), cfg);
+    let mut h = Harness::builder()
+        .with_size(egui::Vec2::new(1200.0, 720.0))
+        .with_accessibility_check(false)
+        .wgpu()
+        .build_ui_state(|ui, g: &mut Gui| g.frame(ui), gui);
+    h.state_mut().app.open_file(&d.join("src/a.rs"), true);
+    steps(&mut h, 3);
+    let src = d.join("src");
+    assert!(h.state().app.tree.expanded.contains(&src), "revealed: src is open");
+    let click = |h: &mut Harness<'static, Gui>, pos: egui::Pos2| {
+        h.event(Event::PointerMoved(pos));
+        steps(h, 1);
+        mouse(h, pos, true);
+        mouse(h, pos, false);
+    };
+    let src_row = egui::Pos2::new(60.0, 26.0 + 32.0 + 24.0 + 12.0);
+    let names = |h: &Harness<'static, Gui>| {
+        (h.state().app.tree.nodes.iter()).map(|n| n.name.clone()).collect::<Vec<_>>()
+    };
+    click(&mut h, src_row);
+    assert!(wait(&mut h, 3, |g| g.app.tree.anims.is_empty()));
+    steps(&mut h, 5);
+    assert!(!h.state().app.tree.expanded.contains(&src), "closed: {:?}", names(&h));
+    click(&mut h, src_row);
+    assert!(wait(&mut h, 3, |g| g.app.tree.anims.is_empty()));
+    assert!(h.state().app.tree.expanded.contains(&src), "opened again");
+    click(&mut h, src_row);
+    assert!(wait(&mut h, 3, |g| g.app.tree.anims.is_empty()));
+    steps(&mut h, 5);
+    assert!(!h.state().app.tree.expanded.contains(&src), "closed again: {:?}", names(&h));
+}
+
+/// A Markdown preview's tab menu has what a file tab's has: closing other tabs, the
+/// previewed file's path and its place in the sidebar.
+#[test]
+fn preview_tab_menu_matches_a_file_tab() {
+    use crate::commands::Command;
+    let d = project("previewmenu", &[("a.txt", "a\n"), ("README.md", "# Hi\n"), ("z.txt", "z\n")]);
+    let mut h = harness(&d);
+    for f in ["a.txt", "README.md", "z.txt"] {
+        h.state_mut().app.open_file(&d.join(f), true);
+    }
+    let at = (h.state().app.buffers.iter()).position(|b| b.name() == "README.md").unwrap();
+    h.state_mut().app.set_cur(at);
+    h.state_mut().app.run(Command::MarkdownPreview);
+    steps(&mut h, 3);
+    assert!(h.state().app.buf().unwrap().preview.is_some(), "the tab is the preview");
+    h.state_mut().app.open_context_menu_at(crate::menu::ContextKind::Tab, None);
+    let cm = h.state().app.context_menu.as_ref().expect("tab menu");
+    let cmds: Vec<Command> = cm.items.iter().flatten().map(|i| i.cmd).collect();
+    for c in [
+        Command::CloseBuffer,
+        Command::CloseOtherTabs,
+        Command::CloseTabsToRight,
+        Command::PinTab,
+        Command::CopyFilePath,
+        Command::RevealInSidebar,
+    ] {
+        assert!(cmds.contains(&c), "{c:?} in {cmds:?}");
+        assert!(h.state().app.enabled(c), "{c:?} enabled");
+    }
+    // Copy File Path copies the previewed file's path.
+    h.state_mut().app.context_menu = None;
+    h.state_mut().app.run(Command::CopyFilePath);
+    assert_eq!(
+        h.state().app.pending_copy.as_deref(),
+        Some(d.join("README.md").display().to_string().as_str())
+    );
+    // Close Tabs to the Right closes z.txt, Close Other Tabs then a.txt.
+    h.state_mut().app.run(Command::CloseTabsToRight);
+    h.state_mut().app.run(Command::CloseOtherTabs);
+    steps(&mut h, 2);
+    assert_eq!(h.state().app.buffers.len(), 1);
+    assert!(h.state().app.buf().unwrap().preview.is_some());
+}
+
+/// A right-click menu taller than the window fits in it and scrolls: the keyboard keeps
+/// the selection in view, the wheel scrolls the menu (not the editor below it), and a
+/// row works where it shows.
+#[test]
+fn tall_context_menus_scroll() {
+    let mut text = String::new();
+    for i in 0..300 {
+        text.push_str(&format!("line {i}\n"));
+    }
+    let d = project("tallmenu", &[("a.txt", &text)]);
+    let gui = Gui::headless(d.clone(), test_config(&d));
+    let mut h = Harness::builder()
+        .with_size(egui::Vec2::new(800.0, 260.0))
+        .with_accessibility_check(false)
+        .wgpu()
+        .build_ui_state(|ui, g: &mut Gui| g.frame(ui), gui);
+    h.state_mut().app.open_file(&d.join("a.txt"), true);
+    steps(&mut h, 2);
+    let at = egui::Pos2::new(200.0, 150.0);
+    h.event(Event::PointerMoved(at));
+    steps(&mut h, 1);
+    h.state_mut().app.open_context_menu(crate::menu::ContextKind::Editor, (at.x, at.y));
+    steps(&mut h, 2);
+    let cm = |h: &Harness<'static, Gui>| h.state().app.context_menu.clone().expect("menu open");
+    assert_eq!(cm(&h).scroll, 0.0);
+    shot(&mut h, "tall_context_menu_top");
+    // Up from nothing selects the last item: the menu scrolls to the end.
+    press(&mut h, Modifiers::NONE, Key::ArrowUp);
+    steps(&mut h, 2);
+    let end = cm(&h).scroll;
+    assert!(end > 50.0, "scrolled to the last item: {end}");
+    shot(&mut h, "tall_context_menu_end");
+    // The wheel over the menu scrolls it back up, and the editor stays put.
+    let editor_scroll = h.state().app.buf().unwrap().scroll_y;
+    let over = egui::Pos2::new(260.0, 130.0);
+    h.event(Event::PointerMoved(over));
+    h.event(Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::Vec2::new(0.0, 1000.0),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
+        modifiers: Modifiers::NONE,
+    });
+    steps(&mut h, 10);
+    assert_eq!(cm(&h).scroll, 0.0, "wheel scrolled the menu up");
+    // Down too: the menu scrolls, the editor below it (which could) doesn't.
+    h.event(Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::Vec2::new(0.0, -60.0),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
+        modifiers: Modifiers::NONE,
+    });
+    steps(&mut h, 10);
+    assert!(cm(&h).scroll > 0.0, "wheel scrolled the menu down");
+    assert_eq!(h.state().app.buf().unwrap().scroll_y, editor_scroll, "editor stayed");
+    // Down to the end with the keyboard, then Enter runs the item that's selected.
+    for _ in 0..30 {
+        press(&mut h, Modifiers::NONE, Key::ArrowDown);
+    }
+    steps(&mut h, 2);
+    let sel = cm(&h).sel.unwrap();
+    assert!(cm(&h).scroll > 0.0);
+    let cmd = cm(&h).items[sel].as_ref().unwrap().cmd;
+    assert!(h.state().app.enabled(cmd));
+    press(&mut h, Modifiers::NONE, Key::Escape);
+    assert!(h.state().app.context_menu.is_none());
+}
+
+/// A menu-bar dropdown taller than the room below the menu bar scrolls like a right-click
+/// menu: the keyboard keeps the selection in view, the wheel scrolls it, and hovering a
+/// row doesn't move it.
+#[test]
+fn tall_dropdowns_scroll() {
+    let d = project("talldrop", &[("a.txt", "a\n")]);
+    let gui = Gui::headless(d.clone(), test_config(&d));
+    let mut h = Harness::builder()
+        .with_size(egui::Vec2::new(800.0, 300.0))
+        .with_accessibility_check(false)
+        .wgpu()
+        .build_ui_state(|ui, g: &mut Gui| g.frame(ui), gui);
+    h.state_mut().app.open_file(&d.join("a.txt"), true);
+    steps(&mut h, 2);
+    let view = (h.state().app.menus.iter()).position(|m| m.title == "View").unwrap();
+    h.state_mut().app.set_menu(Some(view));
+    steps(&mut h, 2);
+    let scroll = |h: &Harness<'static, Gui>| h.state().menu_scroll.map(|s| s.1).unwrap();
+    assert_eq!(scroll(&h), 0.0);
+    shot(&mut h, "tall_dropdown_top");
+    // Up wraps to the last item: the dropdown scrolls to its end.
+    press(&mut h, Modifiers::NONE, Key::ArrowUp);
+    steps(&mut h, 2);
+    let end = scroll(&h);
+    assert!(end > 100.0, "scrolled to the end: {end}");
+    let last = h.state().app.menu.unwrap().item;
+    assert_eq!(last, h.state().app.menus[view].items.len() - 1);
+    shot(&mut h, "tall_dropdown_end");
+    // Hovering a row selects it without scrolling.
+    let row = h.state().menu_titles[view].left_top() + egui::vec2(40.0, 120.0);
+    h.event(Event::PointerMoved(row));
+    steps(&mut h, 3);
+    assert_ne!(h.state().app.menu.unwrap().item, last, "hover selects");
+    assert_eq!(scroll(&h), end, "hovering doesn't scroll");
+    // The wheel scrolls it back to the top.
+    h.event(Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::Vec2::new(0.0, 2000.0),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
+        modifiers: Modifiers::NONE,
+    });
+    steps(&mut h, 10);
+    assert_eq!(scroll(&h), 0.0);
+    // Another menu starts at its top.
+    press(&mut h, Modifiers::NONE, Key::ArrowUp);
+    press(&mut h, Modifiers::NONE, Key::ArrowRight);
+    steps(&mut h, 2);
+    assert_eq!(scroll(&h), 0.0, "the next menu isn't scrolled");
+}
+
+/// In a Markdown preview, a link to a text file that isn't Markdown opens it in an editor
+/// tab (the preview stays as it was); a binary file or a folder opens in its app.
+#[test]
+fn markdown_preview_links_open_text_files_in_the_editor() {
+    use crate::commands::Command;
+    use egui_kittest::kittest::Queryable;
+    let d = project(
+        "mdedit",
+        &[
+            (
+                "README.md",
+                "# Home\n\nSee [main](src/main.rs), [logo](logo.png) and [the folder](src).\n",
+            ),
+            ("src/main.rs", "fn main() {}\n"),
+        ],
+    );
+    std::fs::write(d.join("logo.png"), b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR").unwrap();
+    let mut h = harness(&d);
+    h.state_mut().app.open_file(&d.join("README.md"), true);
+    steps(&mut h, 2);
+    h.state_mut().app.run(Command::MarkdownPreview);
+    steps(&mut h, 3);
+    let pid = h.state().app.buffers[h.state().app.cur].id;
+    let urls = |h: &Harness<'static, Gui>| -> Vec<String> {
+        (h.output().platform_output.commands.iter())
+            .filter_map(|c| match c {
+                egui::OutputCommand::OpenUrl(u) => Some(u.url.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    // The text file: an editor tab, current, and the preview is unchanged.
+    h.get_by_label("main").click();
+    h.step();
+    assert!(urls(&h).is_empty(), "not handed to another app");
+    steps(&mut h, 2);
+    let b = h.state().app.buf().unwrap();
+    assert_eq!(b.path.as_deref(), Some(d.join("src/main.rs").as_path()));
+    assert!(b.preview.is_none(), "an editor tab");
+    let i = h.state().app.buf_index_of(pid).unwrap();
+    let p = h.state().app.buffers[i].preview.clone().unwrap();
+    assert_eq!(p.path.as_deref(), Some(d.join("README.md").as_path()));
+    assert!(p.trail.is_empty());
+    // Back to the preview: the image and the folder go to their apps.
+    h.state_mut().app.set_cur(i);
+    steps(&mut h, 2);
+    for (label, target) in [("logo", d.join("logo.png")), ("the folder", d.join("src"))] {
+        h.get_by_label(label).click();
+        h.step();
+        let want = url::Url::from_file_path(&target).unwrap().to_string();
+        assert_eq!(urls(&h), vec![want], "{label}");
+        steps(&mut h, 2);
+        assert_eq!(h.state().app.buffers[h.state().app.cur].id, pid, "{label}: still the preview");
+    }
+}
+
+/// The wheel scrolls the command palette's list without moving the selection; moving the
+/// selection with the keyboard brings it back into view, and typing starts at the top.
+#[test]
+fn palette_scrolls_with_the_wheel() {
+    use crate::commands::Command;
+    let d = project("palwheel", &[("a.txt", "a\n")]);
+    let mut h = harness(&d);
+    h.state_mut().app.open_file(&d.join("a.txt"), true);
+    steps(&mut h, 2);
+    h.state_mut().app.run(Command::ShowCommands);
+    steps(&mut h, 2);
+    let pal = |h: &Harness<'static, Gui>| match &h.state().app.modal {
+        Some(crate::app::Modal::Palette(p)) => (p.sel, p.scroll, p.shown.len()),
+        _ => panic!("palette closed"),
+    };
+    assert!(pal(&h).2 > 40, "plenty of commands");
+    assert_eq!(pal(&h).1, 0);
+    let wheel = |h: &mut Harness<'static, Gui>, dy: f32| {
+        h.event(Event::PointerMoved(egui::Pos2::new(600.0, 200.0)));
+        h.event(Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::Vec2::new(0.0, dy),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+            modifiers: Modifiers::NONE,
+        });
+        steps(h, 8);
+    };
+    let editor_scroll = h.state().app.buf().unwrap().scroll_y;
+    wheel(&mut h, -300.0);
+    let (sel, scroll, _) = pal(&h);
+    assert!(scroll >= 5, "scrolled down: {scroll}");
+    assert_eq!(sel, 0, "the selection stays");
+    assert_eq!(h.state().app.buf().unwrap().scroll_y, editor_scroll, "editor stayed");
+    shot(&mut h, "palette_scrolled");
+    // Far down, then past the end: it stops at the last page.
+    wheel(&mut h, -100000.0);
+    let (_, scroll, len) = pal(&h);
+    assert_eq!(scroll, len - 12, "the last page");
+    // Down: the selection (now the second row) comes back into view, at the top.
+    press(&mut h, Modifiers::NONE, Key::ArrowDown);
+    steps(&mut h, 2);
+    assert_eq!(pal(&h), (1, 1, len), "selection shown again");
+    // Up past the top wraps to the end, which shows the last page.
+    press(&mut h, Modifiers::NONE, Key::ArrowUp);
+    press(&mut h, Modifiers::NONE, Key::ArrowUp);
+    steps(&mut h, 2);
+    assert_eq!(pal(&h), (len - 1, len - 12, len));
+    // Typing filters and starts at the top.
+    h.event(Event::Text("zoom".into()));
+    steps(&mut h, 3);
+    assert_eq!((pal(&h).0, pal(&h).1), (0, 0));
 }

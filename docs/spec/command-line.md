@@ -1,7 +1,10 @@
 # Command line
 
 - `farsub [PATHS…]` opens files (`FILE[:LINE[:COL]]`), folders and `.farsub-project` files;
-  `-` reads stdin into a new untitled buffer.
+  `-` reads stdin into a new untitled buffer. (The text reaches the background process
+  in a new file only the user can read, under an unguessable name in `$XDG_RUNTIME_DIR`,
+  else the temp folder; decided 2026-12-14. The background copy deletes it after reading,
+  and only files with that name.)
 - **Does not block the shell**: the command hands off to a background process and returns
   immediately (like `subl`). `-w/--wait` keeps it in the foreground until the window
   closes, for use as `$EDITOR` / `git config core.editor "farsub -w"`.

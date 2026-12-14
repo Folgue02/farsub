@@ -81,6 +81,11 @@ codegen-units = 1
 # Smaller release binaries (panic messages are kept; backtraces lose function names).
 strip = true
 
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
+# Asks the desktop portal whether it can show a file chooser (already built for
+# accesskit, so this adds nothing to the build).
+zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
+
 [target.'cfg(target_os = "macos")'.dependencies]
 # Native macOS menu bar (other platforms use the in-window menu bar).
 muda = "0.21"

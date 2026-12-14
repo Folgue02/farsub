@@ -384,7 +384,13 @@ impl Tree {
     /// open folder here, which would wait on a slow drive).
     pub fn refresh(&mut self) {
         self.disk_events += 1;
-        self.anims.clear();
+        // Animations end here: a folder that was closing is closed (dropping its animation
+        // alone would leave it open).
+        for (p, (_, opening)) in std::mem::take(&mut self.anims) {
+            if !opening {
+                self.expanded.remove(&p);
+            }
+        }
         let old = std::mem::take(&mut self.cache);
         self.forget_listings();
         self.stale.extend(old);
@@ -768,6 +774,64 @@ mod tests {
         assert!(!t.shown.contains(&d.join("closed")), "a closed folder isn't listed");
     }
 
+    /// A refresh while a folder is closing (an animation) leaves it closed, not open.
+    #[test]
+    fn refresh_while_closing_closes() {
+        let d = tmp("closing");
+        std::fs::create_dir_all(d.join("src")).unwrap();
+        std::fs::write(d.join("src/a.rs"), "").unwrap();
+        let mut t = Tree::new();
+        t.watch = None;
+        t.anim = Duration::from_secs(10);
+        t.set_roots(vec![Folder::plain(d.clone())], false);
+        t.sel = t.nodes.iter().position(|n| n.name == "src").unwrap();
+        t.toggle();
+        t.anims.clear();
+        assert!(t.expanded.contains(&d.join("src")));
+        t.toggle(); // starts closing (for 10 s)
+        t.refresh();
+        assert!(!t.expanded.contains(&d.join("src")), "closed by the refresh");
+        assert!(t.anims.is_empty());
+    }
+
+    /// Listing a folder reads its .gitignore; that read isn't a change. (inotify reports
+    /// reads: taking them for changes refreshed the tree over and over.)
+    #[test]
+    fn reading_a_gitignore_is_not_a_change() {
+        let d = tmp("gitignore-read");
+        std::fs::create_dir_all(d.join("src")).unwrap();
+        std::fs::write(d.join(".gitignore"), "/target\n").unwrap();
+        std::fs::write(d.join("src/a.rs"), "").unwrap();
+        let mut t = Tree::new();
+        t.anim = Duration::ZERO;
+        t.set_roots(vec![Folder::plain(d.clone())], false);
+        t.sel = t.nodes.iter().position(|n| n.name == "src").unwrap();
+        t.expand();
+        // Watches start on their own thread; then let things settle.
+        let settle = |t: &mut Tree, ms: u64| {
+            let end = Instant::now() + Duration::from_millis(ms);
+            while Instant::now() < end {
+                t.poll();
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
+        settle(&mut t, 600);
+        let events = t.disk_events;
+        // Reading the .gitignore (as listing does) changes nothing.
+        let _ = std::fs::read_to_string(d.join(".gitignore")).unwrap();
+        t.refresh();
+        let after_refresh = t.disk_events;
+        settle(&mut t, 800);
+        assert_eq!(
+            t.disk_events, after_refresh,
+            "no changes seen after {events}"
+        );
+        // Writing it is a change.
+        std::fs::write(d.join(".gitignore"), "/target\n/dist\n").unwrap();
+        settle(&mut t, 800);
+        assert!(t.disk_events > after_refresh, "an edit to .gitignore is seen");
+    }
+
     /// A change to a folder that's still being listed lists it once more: the listing
     /// that was running may be from before the change.
     #[test]
@@ -960,10 +1024,20 @@ impl FolderWatch {
         let (event_tx, event_rx) = channel::<PathBuf>();
         let mut watcher = notify::recommended_watcher(move |r: notify::Result<notify::Event>| {
             let Ok(e) = r else { return };
-            // A file's contents (or reading it) don't change a listing; a .gitignore's do.
-            let content = matches!(e.kind, EventKind::Access(_) | EventKind::Modify(ModifyKind::Data(_)));
+            // Reading a file (inotify reports opening and closing it on Linux) changes
+            // nothing, nor do new times or permissions. Its contents don't change a
+            // listing either, except a .gitignore's (what's dimmed). Reads must never
+            // count: listing a folder reads its .gitignore, and taking that for a change
+            // refreshed the tree, listed again, read it again… without end, and each
+            // refresh cut short a folder's closing, so folders wouldn't close.
+            let changes = match e.kind {
+                EventKind::Access(_) | EventKind::Modify(ModifyKind::Metadata(_)) => None,
+                EventKind::Modify(ModifyKind::Data(_)) => Some(true),
+                _ => Some(false),
+            };
+            let Some(content_only) = changes else { return };
             for p in e.paths {
-                if !content || p.file_name().is_some_and(|n| n == ".gitignore") {
+                if !content_only || p.file_name().is_some_and(|n| n == ".gitignore") {
                     let _ = event_tx.send(p);
                 }
             }

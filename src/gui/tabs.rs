@@ -93,7 +93,7 @@ impl Gui {
             }
         }
         // The wheel (either direction) scrolls the strip sideways when tabs overflow.
-        if ui.rect_contains_pointer(r) {
+        if ui.rect_contains_pointer(r) && !pointer_on_popup(ui) {
             let d = ui.ctx().input(|i| i.smooth_scroll_delta);
             off -= if d.x.abs() > d.y.abs() { d.x } else { d.y };
         }

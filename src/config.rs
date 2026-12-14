@@ -499,13 +499,23 @@ impl LanguageConfig {
         self.language_id.as_deref().unwrap_or(&self.name)
     }
 
-    pub fn matches_path(&self, path: &Path) -> bool {
+    /// The file is this language's by its name or its extension. `exact`: the extension
+    /// must match in case too (`.C` is C++, `.c` is C); otherwise case is ignored
+    /// (`README.MD`), which `Config::language_for` tries only after exact matches.
+    pub fn matches_path(&self, path: &Path, exact: bool) -> bool {
         let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
         if self.filenames.iter().any(|f| f == name) {
             return true;
         }
         let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
-        !ext.is_empty() && self.extensions.iter().any(|e| e.eq_ignore_ascii_case(ext))
+        !ext.is_empty()
+            && self.extensions.iter().any(|e| {
+                if exact {
+                    e == ext
+                } else {
+                    e.eq_ignore_ascii_case(ext)
+                }
+            })
     }
 
     pub fn matches_first_line(&self, line: &str) -> bool {
@@ -974,11 +984,17 @@ impl Config {
     }
 
     pub fn language_for(&self, path: &Path, first_line: &str) -> Option<&LanguageConfig> {
-        // Later entries (user-added) win over earlier ones on conflicting extensions.
-        self.languages
-            .iter()
-            .rev()
-            .find(|l| l.matches_path(path))
+        // Later entries (user-added) win over earlier ones on conflicting extensions. An
+        // extension in the same case wins over one in another case: on Unix `.C` and `.H`
+        // are C++, `.c` and `.h` C. (On Windows names are in any case: `MAIN.C` is C.)
+        let by_path = |exact| {
+            self.languages
+                .iter()
+                .rev()
+                .find(|l| l.matches_path(path, exact))
+        };
+        (if cfg!(windows) { None } else { by_path(true) })
+            .or_else(|| by_path(false))
             .or_else(|| {
                 self.languages
                     .iter()
@@ -1196,6 +1212,21 @@ mod tests {
         let mut u = Config::builtin();
         u.merge_str(TEMPLATE).unwrap();
         assert_eq!(u.editor, EditorConfig::default());
+    }
+
+    /// `.c`/`.h` are C and `.C`/`.H` C++ (on Windows any case is C); other extensions
+    /// still match in any case.
+    #[test]
+    fn extension_case_tells_c_from_cpp() {
+        let c = Config::builtin();
+        let lang = |p: &str| c.language_for(Path::new(p), "").unwrap().name.clone();
+        assert_eq!(lang("main.c"), "c");
+        assert_eq!(lang("util.h"), "c");
+        let upper = if cfg!(windows) { "c" } else { "cpp" };
+        assert_eq!(lang("main.C"), upper);
+        assert_eq!(lang("util.H"), upper);
+        assert_eq!(lang("README.MD"), "markdown");
+        assert_eq!(lang("x.RS"), "rust");
     }
 
     #[test]

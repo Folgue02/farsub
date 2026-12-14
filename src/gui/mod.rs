@@ -74,6 +74,33 @@ struct Palette {
 /// clicks there, so the editor or terminal below doesn't show its I-beam or react.
 fn block(ui: &egui::Ui, r: Rect, what: &'static str) {
     ui.interact(r, Id::unique(("block", what)), Sense::click_and_drag());
+    ui.ctx().data_mut(|d| {
+        d.get_temp_mut_or_default::<Vec<Rect>>(Id::unique(POPUPS_NEXT))
+            .push(r)
+    });
+}
+
+const POPUPS_NEXT: &str = "popups-this-frame";
+const POPUPS: &str = "popups-last-frame";
+
+/// The popups and dialogs drawn this frame become last frame's (what's on screen now).
+fn rotate_popups(ctx: &egui::Context) {
+    ctx.data_mut(|d| {
+        let now = d.remove_temp::<Vec<Rect>>(Id::unique(POPUPS_NEXT)).unwrap_or_default();
+        d.insert_temp(Id::unique(POPUPS), now);
+    });
+}
+
+/// The pointer is over a popup or dialog (`block`), so the wheel is the popup's. egui's
+/// `contains_pointer` doesn't see them: they're on the same layer as what's underneath.
+fn pointer_on_popup(ui: &egui::Ui) -> bool {
+    let Some(pos) = ui.ctx().input(|i| i.pointer.hover_pos()) else {
+        return false;
+    };
+    ui.ctx().data(|d| {
+        d.get_temp::<Vec<Rect>>(Id::unique(POPUPS))
+            .is_some_and(|v| v.iter().any(|r| r.contains(pos)))
+    })
 }
 
 /// The terminals' background (panel and terminal tabs): a shade darker than the editor.
@@ -169,6 +196,10 @@ pub struct Gui {
     /// first frame).
     applied_font: Option<(String, String)>,
     pub menu_titles: Vec<Rect>,
+    /// The open dropdown's scroll: (menu, scroll, item last shown or hovered).
+    pub(crate) menu_scroll: Option<(usize, f32, usize)>,
+    /// Wheel movement over the palette that hasn't made a whole row yet.
+    pal_wheel: f32,
     /// Clickable status-bar items of the last frame.
     pub status_hits: Vec<(crate::commands::Command, Rect)>,
     /// Screen rect of the hover popup last frame (the pointer may move onto it).
@@ -276,6 +307,8 @@ impl Gui {
             last_title: String::new(),
             applied_font: None,
             menu_titles: vec![],
+            menu_scroll: None,
+            pal_wheel: 0.0,
             status_hits: vec![],
             hover_rect: None,
             hover_anchor_px: None,
@@ -381,7 +414,7 @@ impl Gui {
                     };
                     if let Some(k) = Key::from_egui(key, modifiers) {
                         let handled = self.app.on_key(k);
-                        if handled && k.alt {
+                        if (handled && k.alt) || alt_types_nothing(&k) {
                             // Alt+letter produced a shortcut; drop the character it also typed.
                             self.suppress_text = true;
                         }
@@ -408,6 +441,7 @@ impl Gui {
     /// One full frame: input, background events, drawing.
     pub fn frame(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
+        rotate_popups(&ctx);
         self.remote_requests(&ctx);
         let ctrl = ctx.input(|i| i.modifiers.ctrl);
         self.app.track_recent(ctrl);
@@ -986,6 +1020,17 @@ pub fn caret_alpha(style: CaretStyle, elapsed: Duration) -> (f32, Option<Duratio
     }
 }
 
+/// Alt+letter (or digit) that no shortcut took. On macOS, Option composes a real
+/// character ("ƒ" for Option+F), which is typed. Elsewhere the system sends the plain
+/// letter, so typing it would turn every unbound Alt+F into "f": drop it. (AltGr is not
+/// Alt on Linux, and arrives as Ctrl+Alt on Windows, so its characters still get through.)
+fn alt_types_nothing(k: &Key) -> bool {
+    !cfg!(target_os = "macos")
+        && k.alt
+        && !k.ctrl
+        && matches!(k.code, crate::keys::KeyCode::Char(_))
+}
+
 fn is_digit_key(k: egui::Key) -> bool {
     use egui::Key::*;
     matches!(
@@ -1171,10 +1216,18 @@ impl Gui {
 
     /// A command asked for a file or folder: show the system's picker, then install.
     fn answer_file_request(&mut self) {
+        #[cfg(not(test))]
         use crate::app::FileRequest::*;
         let Some(req) = self.app.file_request.take() else {
             return;
         };
+        #[cfg(test)]
+        let available = !self.app.test_no_picker;
+        #[cfg(not(test))]
+        let available = crate::picker::available();
+        if !available {
+            return self.app.type_path_instead(req);
+        }
         let (start, name) = self.app.picker_start(req);
         #[cfg(test)]
         let picked = {
@@ -1230,12 +1283,8 @@ impl Gui {
                 }
             }
         };
-        let Some(path) = picked else { return };
-        match req {
-            PackageFile | PackageFolder => self.app.install_package_from(path),
-            GrammarFile | GrammarFolder => self.app.install_grammar_from(path),
-            FindFolder => self.app.add_find_folder(path),
-            _ => self.app.path_picked(req, &path),
+        if let Some(path) = picked {
+            self.app.file_chosen(req, path);
         }
     }
 }

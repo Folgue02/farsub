@@ -94,6 +94,22 @@ impl TextEncoding {
 }
 
 /// Decode a file. `None`: it's binary.
+/// Not text, from the file's start (its first 8 KiB are enough): a NUL byte and no BOM.
+/// The editor doesn't open these.
+pub fn looks_binary(head: &[u8]) -> bool {
+    Encoding::for_bom(head).is_none() && head[..head.len().min(8192)].contains(&0)
+}
+
+/// Whether the editor can open the file as text (`decode` would take it).
+pub fn file_looks_text(path: &std::path::Path) -> bool {
+    use std::io::Read;
+    let Ok(f) = std::fs::File::open(path) else {
+        return false;
+    };
+    let mut head = Vec::with_capacity(8192);
+    f.take(8192).read_to_end(&mut head).is_ok() && !looks_binary(&head)
+}
+
 pub fn decode(bytes: &[u8]) -> Option<(String, TextEncoding)> {
     if let Some((enc, bom_len)) = Encoding::for_bom(bytes) {
         let (text, _) = enc.decode_without_bom_handling(&bytes[bom_len..]);
@@ -105,7 +121,7 @@ pub fn decode(bytes: &[u8]) -> Option<(String, TextEncoding)> {
             },
         ));
     }
-    if bytes[..bytes.len().min(8192)].contains(&0) {
+    if looks_binary(bytes) {
         return None;
     }
     if let Ok(s) = std::str::from_utf8(bytes) {

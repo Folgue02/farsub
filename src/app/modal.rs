@@ -138,6 +138,56 @@ impl App {
         });
     }
 
+    /// The answer to a file request, from the system's file chooser or a typed path.
+    pub fn file_chosen(&mut self, req: FileRequest, path: PathBuf) {
+        match req {
+            FileRequest::PackageFile | FileRequest::PackageFolder => {
+                self.install_package_from(path)
+            }
+            FileRequest::GrammarFile | FileRequest::GrammarFolder => {
+                self.install_grammar_from(path)
+            }
+            FileRequest::FindFolder => self.add_find_folder(path),
+            _ => self.path_picked(req, &path),
+        }
+    }
+
+    /// No system file chooser (Linux without a portal file chooser or zenity): ask for
+    /// the path in a prompt instead (Tab completes), and say why once.
+    pub fn type_path_instead(&mut self, req: FileRequest) {
+        let (start, name) = self.picker_start(req);
+        let what = match req {
+            FileRequest::PackageFile => "Package archive",
+            FileRequest::PackageFolder => "Package folder",
+            FileRequest::GrammarFile => "Grammar source archive",
+            FileRequest::GrammarFolder => "Grammar source folder",
+            FileRequest::FindFolder => "Search in folder",
+            FileRequest::OpenFile => "Open file",
+            FileRequest::OpenFolder => "Open folder",
+            FileRequest::OpenProject => "Open project",
+            FileRequest::AddFolder => "Add folder to project",
+            FileRequest::SaveAs(_) => "Save as",
+            FileRequest::SaveProjectAs => "Save project as",
+        };
+        let mut def = format!("{}/", start.display().to_string().trim_end_matches('/'));
+        if let Some(n) = name {
+            def.push_str(&n);
+        }
+        if !self.picker_hint_shown {
+            self.picker_hint_shown = true;
+            crate::log::info(
+                "app",
+                "No file chooser found: install xdg-desktop-portal-gtk (or -kde), or \
+                 zenity, for the system's dialogs. Type the path instead.",
+            );
+        }
+        self.prompt(
+            &format!("{what}  (Tab completes; no system file chooser found)"),
+            &def,
+            PromptKind::Pick(req),
+        );
+    }
+
     /// Where a file picker starts, and the name it suggests (Save As).
     pub fn picker_start(&self, req: FileRequest) -> (PathBuf, Option<String>) {
         let base = self.base_dir();
@@ -251,6 +301,13 @@ impl App {
                         path.display()
                     ));
                 }
+            }
+            PromptKind::Pick(req) => {
+                if input.is_empty() {
+                    return;
+                }
+                let path = self.resolve(&self.base_dir(), &input);
+                self.file_chosen(req, path);
             }
             PromptKind::OpenPath => {
                 if input.is_empty() {

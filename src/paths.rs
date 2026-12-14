@@ -109,8 +109,135 @@ fn strip_verbatim(s: &str) -> Option<String> {
     (plain.len() < 260).then_some(plain)
 }
 
+/// This program, to start another copy of it (a new window, the background launch).
+pub fn own_exe() -> PathBuf {
+    match std::env::current_exe() {
+        Ok(p) => live_exe(p),
+        Err(_) => "farsub".into(),
+    }
+}
+
+/// On Linux, once the binary is replaced while it runs (an upgrade, `cargo install`),
+/// its path reads "/…/farsub (deleted)", which can't be started. The new binary at the
+/// same place is what to start; with none there, whatever `farsub` is on PATH.
+fn live_exe(p: PathBuf) -> PathBuf {
+    if p.exists() {
+        return p;
+    }
+    if let Some(s) = p.to_str()
+        && let Some(orig) = s.strip_suffix(" (deleted)")
+        && Path::new(orig).is_file()
+    {
+        return orig.into();
+    }
+    "farsub".into()
+}
+
+/// The start of the names of the files that carry piped-in text (`farsub -`) to the
+/// background copy of FarSub.
+pub const STDIN_FILE_PREFIX: &str = "farsub-stdin-";
+
+/// Write piped-in text for the background copy: a new file only the user can read, in
+/// `$XDG_RUNTIME_DIR` (private to the user) when there is one, else the temp folder.
+/// The name can't be guessed ahead and an existing file (or a link someone planted) is
+/// never written through.
+pub fn write_stdin_file(text: &str) -> std::io::Result<PathBuf> {
+    let dir = env("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .filter(|d| cfg!(unix) && d.is_dir())
+        .unwrap_or_else(std::env::temp_dir);
+    let mut last = None;
+    for attempt in 0..8u32 {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.subsec_nanos());
+        let name = format!(
+            "{STDIN_FILE_PREFIX}{}-{nanos:09}{attempt}.txt",
+            std::process::id()
+        );
+        match write_new_private(&dir.join(&name), text) {
+            Ok(()) => return Ok(dir.join(name)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => last = Some(e),
+            Err(e) => return Err(e),
+        }
+    }
+    Err(last.unwrap_or_else(|| std::io::Error::other("no free name")))
+}
+
+/// Create `path` (failing if anything is there already, a link included), readable and
+/// writable by the user only, and write `text` to it.
+fn write_new_private(path: &Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.mode(0o600);
+    }
+    let mut f = o.open(path)?;
+    f.write_all(text.as_bytes())?;
+    f.flush()
+}
+
+/// A file `write_stdin_file` made (by its name), which the background copy may delete
+/// after reading it; any other path given as `--stdin-file` is left alone.
+pub fn is_stdin_file(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.starts_with(STDIN_FILE_PREFIX) && n.ends_with(".txt"))
+}
+
 #[cfg(test)]
 mod tests {
+    /// Piped-in text goes to a new file only the user can read; an existing file or a
+    /// planted link is never written through.
+    #[test]
+    fn stdin_files_are_new_and_private() {
+        let f = super::write_stdin_file("piped text").unwrap();
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "piped text");
+        assert!(super::is_stdin_file(&f));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&f).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+            // A link planted at the name: refused, its target untouched.
+            let target = f.with_extension("target");
+            std::fs::write(&target, "keep").unwrap();
+            let link = f.with_extension("link.txt");
+            std::os::unix::fs::symlink(&target, &link).unwrap();
+            assert!(super::write_new_private(&link, "evil").is_err());
+            assert_eq!(std::fs::read_to_string(&target).unwrap(), "keep");
+            let _ = std::fs::remove_file(&link);
+            let _ = std::fs::remove_file(&target);
+        }
+        assert!(
+            super::write_new_private(&f, "again").is_err(),
+            "existing file"
+        );
+        let _ = std::fs::remove_file(&f);
+        assert!(!super::is_stdin_file(std::path::Path::new(
+            "/home/me/notes.txt"
+        )));
+    }
+
+    /// A binary replaced while running: start the one now at its path, else the one on
+    /// PATH.
+    #[test]
+    fn replaced_binary_starts_the_new_one() {
+        let d = std::env::temp_dir().join(format!("farsub-exe-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let new = d.join("farsub");
+        std::fs::write(&new, "").unwrap();
+        let deleted = std::path::PathBuf::from(format!("{} (deleted)", new.display()));
+        assert_eq!(super::live_exe(new.clone()), new);
+        assert_eq!(super::live_exe(deleted), new);
+        let gone = d.join("gone (deleted)");
+        assert_eq!(super::live_exe(gone), std::path::PathBuf::from("farsub"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     #[test]
     fn verbatim_prefixes_are_stripped() {
         use super::strip_verbatim as s;
