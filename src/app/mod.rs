@@ -509,6 +509,8 @@ pub struct App {
     format_saving: std::collections::HashSet<usize>,
     /// Text the GUI should put on the system clipboard.
     pub pending_copy: Option<String>,
+    /// Copy ran in a Markdown preview tab: the GUI has the preview copy its selected text.
+    pub preview_copy: bool,
     /// Sidebar clipboard: paths and whether they were cut.
     pub file_clip: Option<(Vec<PathBuf>, bool)>,
     jumps: Vec<(PathBuf, Pos)>,
@@ -524,6 +526,8 @@ pub struct App {
     theme_before: Option<String>,
     /// The font before Select Font started previewing (Esc puts it back).
     font_before: Option<String>,
+    /// The font picker sets the interface font (`ui_font`, Select UI Font), not the editor's.
+    font_ui: bool,
     /// Open menu (menu bar navigation), if any.
     pub menu: Option<MenuState>,
     pub menu_bar_visible: bool,
@@ -645,6 +649,7 @@ impl App {
             code_actions: vec![],
             format_saving: Default::default(),
             pending_copy: None,
+            preview_copy: false,
             file_clip: None,
             jumps: vec![],
             closed: vec![],
@@ -656,6 +661,7 @@ impl App {
             tree_revealed: None,
             theme_before: None,
             font_before: None,
+            font_ui: false,
             menu: None,
             menu_bar_visible: config.editor.show_menu_bar,
             console: Console::default(),

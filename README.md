@@ -416,7 +416,9 @@ FarSub starts.
 
 **Preferences › Font…** lists the fonts installed on your computer (monospaced first) and
 previews each one in the editor as you move through them; Enter keeps it (written to your
-settings as `font_face`), Esc goes back. **Preferences › Color Theme…** works the same way.
+settings as `font_face`), Esc goes back. **Preferences › UI Font…** does the same for the
+font of the sidebar, menus, panels and Markdown preview (`ui_font`); by default it is your
+system's own font. **Preferences › Color Theme…** works the same way.
 
 Pressing Enter on a line that holds only indentation leaves that line empty, so blank lines
 don't keep trailing spaces (`trim_automatic_white_space = false` turns that off).

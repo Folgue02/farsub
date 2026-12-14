@@ -133,7 +133,8 @@ impl Gui {
             v.override_text_color = None;
             v.widgets.noninteractive.fg_stroke.color = c.fg;
             v.widgets.inactive.fg_stroke.color = c.fg;
-            // Bold text is brighter, not heavier (egui has no bold weight).
+            // Bold text is also brighter (and only brighter when the interface font has no
+            // bold face: egui has no bold of its own).
             let dark = (c.bg.r() as u32 + c.bg.g() as u32 + c.bg.b() as u32) < 384;
             v.widgets.active.fg_stroke.color = if dark { Color32::WHITE } else { Color32::BLACK };
             v.hyperlink_color = c.info;
@@ -479,13 +480,17 @@ fn draw_table(ui: &mut egui::Ui, t: &Table, c: &Palette) {
     }
 }
 
-fn span_text(sp: &Span, head: bool) -> egui::RichText {
+fn span_text(ui: &egui::Ui, sp: &Span, head: bool) -> egui::RichText {
     let mut t = egui::RichText::new(&sp.text);
     if sp.code {
         t = t.code();
     }
     if sp.strong || head {
         t = t.strong();
+        let bold = egui::FontFamily::Name(super::BOLD_FAMILY.into());
+        if !sp.code && ui.ctx().fonts(|f| f.definitions().families.contains_key(&bold)) {
+            t = t.family(bold);
+        }
     }
     if sp.em {
         t = t.italics();
@@ -499,7 +504,7 @@ fn span_text(sp: &Span, head: bool) -> egui::RichText {
 fn cell_width(ui: &egui::Ui, cell: &Cell, head: bool) -> f32 {
     cell.iter()
         .map(|sp| {
-            egui::WidgetText::from(span_text(sp, head))
+            egui::WidgetText::from(span_text(ui, sp, head))
                 .into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Body)
                 .size()
                 .x
@@ -508,7 +513,7 @@ fn cell_width(ui: &egui::Ui, cell: &Cell, head: bool) -> f32 {
 }
 
 fn draw_span(ui: &mut egui::Ui, sp: &Span, head: bool) {
-    let t = span_text(sp, head);
+    let t = span_text(ui, sp, head);
     match &sp.link {
         // Relative links are resolved where clicks are handled (`preview_links`).
         Some(url) => {

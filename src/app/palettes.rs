@@ -3,6 +3,15 @@
 use super::*;
 
 impl App {
+    /// The setting the font picker edits: `ui_font` (Select UI Font) or `font_face`.
+    pub(super) fn font_setting(&mut self) -> &mut String {
+        if self.font_ui {
+            &mut self.config.editor.ui_font
+        } else {
+            &mut self.config.editor.font_face
+        }
+    }
+
     pub(super) fn open_palette(&mut self, mode: Mode) {
         let mut p = Palette::new(mode, Palette::prefix(mode));
         if matches!(mode, Mode::Symbols | Mode::Line)
@@ -158,12 +167,22 @@ impl App {
                 })
                 .collect(),
             Mode::Fonts => {
-                let cur = self.config.editor.font_face.clone();
+                let cur = self.font_setting().clone();
+                let first = if self.font_ui {
+                    match crate::fonts::system_ui_family() {
+                        Some(f) => format!("System ({f})"),
+                        None => "System (built-in)".into(),
+                    }
+                } else {
+                    "Built-in (Hack)".into()
+                };
                 let mut items = vec![Item {
                     icon: None,
-                    label: "Built-in (Hack)".into(),
+                    label: first,
                     detail: if cur.is_empty() {
                         "current".into()
+                    } else if self.font_ui {
+                        String::new()
                     } else {
                         "monospace".into()
                     },
@@ -437,7 +456,7 @@ impl App {
         if p.mode == Mode::Fonts {
             // The GUI loads the font next frame.
             if let Some(Action::Font(f)) = p.selected().map(|i| i.action.clone()) {
-                self.config.editor.font_face = f;
+                *self.font_setting() = f;
             }
             return;
         }
@@ -478,7 +497,7 @@ impl App {
                 if mode == Mode::Fonts
                     && let Some(f) = self.font_before.take()
                 {
-                    self.config.editor.font_face = f;
+                    *self.font_setting() = f;
                     self.modal = None;
                     return;
                 }
@@ -632,13 +651,14 @@ impl App {
             }
             Action::Font(f) => {
                 self.font_before = None;
-                self.config.editor.font_face = f.clone();
-                let label = if f.is_empty() {
-                    "the built-in font".to_string()
+                *self.font_setting() = f.clone();
+                let (key, what, default) = if self.font_ui {
+                    ("ui_font", "UI font", "the system's font")
                 } else {
-                    f.clone()
+                    ("font_face", "Font", "the built-in font")
                 };
-                self.keep_setting("font_face", &f, &format!("Font: {label}"));
+                let label = if f.is_empty() { default.to_string() } else { f.clone() };
+                self.keep_setting(key, &f, &format!("{what}: {label}"));
             }
             Action::CodeAction(i) => self.run_code_action(i),
             Action::None => {}

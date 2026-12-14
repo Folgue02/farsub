@@ -94,6 +94,11 @@ block2 = "0.6"
 egui_kittest = { version = "0.37", features = ["wgpu", "snapshot"] }
 jsonschema = { version = "0.61.2", default-features = false }
 
+# The Markdown preview's renderer, with one change: bold text uses the interface font's
+# bold face (vendor/egui_commonmark_backend/src/misc.rs, marked "FarSub").
+[patch.crates-io]
+egui_commonmark_backend = { path = "vendor/egui_commonmark_backend" }
+
 [build-dependencies]
 serde_json = "1"
 syntect = "5"

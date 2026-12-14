@@ -36,13 +36,20 @@ Decided 2026-12-07.
   file keeps its own scroll position.
 - Open Preview in a preview that followed links goes to the file it's showing now;
   running it on the original file again opens a new preview of it.
-- Text can be selected with the mouse and copied with Cmd+C (Copy, Cut, Paste and Select
-  All from FarSub's own commands do nothing there, so they don't overwrite it).
+- Text can be selected with the mouse and copied with Cmd+C or Edit › Copy: in a preview
+  tab the Copy (and Cut) command has the preview copy its selected text rather than the
+  tab's empty buffer (on macOS the menu bar takes Cmd+C before the window sees the key,
+  so the command is the only way it arrives). Paste and Select All do nothing there.
 - Only for Markdown files (by language, else by extension: md, markdown, mdown, mkd);
   elsewhere the commands say "Markdown preview is for Markdown files".
 - Drawn with the theme's colors, in a centered column at most ~860px wide, text two
-  points larger than the editor font size and code in the editor font. Bold text is
-  drawn brighter (pure white or black), not heavier: egui has no bold weight.
+  points larger than the editor font size and code in the editor font. Text is in the
+  UI font (`ui_font`); bold text and headings down to `###` are in its bold face and
+  also drawn brighter (pure white or black). egui has no bold of its own and its
+  Markdown renderer only brightens bold text, so FarSub carries a copy of that renderer
+  (`vendor/egui_commonmark_backend`, the change marked "FarSub" in `src/misc.rs`) that
+  draws bold in the `bold` font family; a UI font without a bold face falls back to
+  brightness only.
 - Tables sit in a bordered frame: the header row is bold on a tinted band with a rule
   under it, every other body row after the first is striped, columns are 28px apart and
   follow the `:--`/`:-:`/`--:` alignment. A table wider than the column scrolls sideways.

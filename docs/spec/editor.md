@@ -48,6 +48,18 @@
   font chooser portal (only GTK's own dialog); only Windows' ChooseFont would be easy,
   and a picker on one platform only goes against the same-everywhere principle. The
   list also previews live in the editor, which the native panels don't.
+- **UI font** (`ui_font`, default `""` = the system's own interface font): the font of
+  everything that isn't monospace (sidebar, menus, tabs, panels, palettes, the Markdown
+  preview). Preferences › UI Font… ("Preferences: Select UI Font") is the same picker as
+  Font…, writing `ui_font`; its first row is "System (name)". The system's font is the
+  first installed of: macOS "System Font" (San Francisco), then Helvetica Neue; Windows
+  Segoe UI; Linux Cantarell, Ubuntu, Noto Sans, DejaVu Sans, Liberation Sans. None found
+  means egui's built-in font (decided 2026-12-13: the built-in one has no bold, and the
+  system's fonts all do). Its **bold face** is loaded alongside, as the font family
+  `bold`, for bold text: a separate bold face when the family has one (Helvetica Neue,
+  Segoe UI), else the regular face at weight 700 when it is a variable font with a
+  weight axis (San Francisco). Variable fonts also get their optical size set to text
+  size (San Francisco's default is a display size). A family with neither has no bold.
   Select Color Theme now also keeps the chosen theme in the settings file.
 - **Trailing spaces on blank lines** (`trim_automatic_white_space`, default on):
   Enter on a line holding only indentation empties that line (the new line

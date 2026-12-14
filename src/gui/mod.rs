@@ -165,8 +165,9 @@ pub struct Gui {
     text_geom: (f32, f32, f32, f32),
     last_tree_sel: Option<usize>,
     last_title: String,
-    /// The editor font now loaded (`font_face`; None before the first frame).
-    applied_font: Option<String>,
+    /// The editor and interface fonts now loaded (`font_face`, `ui_font`; None before the
+    /// first frame).
+    applied_font: Option<(String, String)>,
     pub menu_titles: Vec<Rect>,
     /// Clickable status-bar items of the last frame.
     pub status_hits: Vec<(crate::commands::Command, Rect)>,
@@ -434,15 +435,28 @@ impl Gui {
         if (ctx.zoom_factor() - scale).abs() > f32::EPSILON {
             ctx.set_zoom_factor(scale);
         }
-        // The editor font (`font_face`), loaded when it changes (also while previewing).
-        let want = self.app.config.editor.font_face.clone();
-        if self.applied_font.as_deref() != Some(want.as_str()) {
-            self.apply_font(&ctx, &want);
+        // The editor and interface fonts (`font_face`, `ui_font`), loaded when they change
+        // (also while previewing).
+        let want = (
+            self.app.config.editor.font_face.clone(),
+            self.app.config.editor.ui_font.clone(),
+        );
+        if self.applied_font.as_ref() != Some(&want) {
+            self.apply_font(&ctx, &want.0, &want.1);
             self.applied_font = Some(want);
         }
         self.pump();
         self.handle_input(&ctx);
         self.pump();
+        // Copy in a Markdown preview: a copy event for this frame, which the preview's text
+        // selection answers by copying (unless the key already gave egui one).
+        if std::mem::take(&mut self.app.preview_copy) {
+            ctx.input_mut(|i| {
+                if !i.events.iter().any(|e| matches!(e, egui::Event::Copy | egui::Event::Cut)) {
+                    i.events.push(egui::Event::Copy);
+                }
+            });
+        }
         self.app.reap_terminals();
         self.answer_file_request();
 
@@ -837,6 +851,10 @@ fn line_job(
 /// Completion kind icon: a small tinted tile with a letter, colored like VS Code's symbol
 /// icons (purple = callables, blue = values, orange = types). Drawn as shapes + ASCII so it
 /// never depends on icon-font coverage.
+/// The font family for bold text: the interface font's bold face (the Markdown preview's
+/// renderer, vendor/egui_commonmark_backend, looks it up by this name).
+pub const BOLD_FAMILY: &str = "bold";
+
 /// The font family holding the Codicons icons.
 fn icon_family() -> egui::FontFamily {
     egui::FontFamily::Name("codicon".into())
@@ -1053,27 +1071,37 @@ fn draw_line_edit(
 }
 
 impl Gui {
-    /// Use an installed font family for monospace text (the editor, inputs); "" = built-in.
-    /// The built-in font stays behind it for characters the chosen one lacks.
-    fn apply_font(&mut self, ctx: &egui::Context, name: &str) {
+    /// Use an installed font family for monospace text (the editor, inputs; "" = built-in)
+    /// and one for the interface (`ui`; "" = the system's own). The built-in fonts stay
+    /// behind them for characters the chosen ones lack. Also sets up [`BOLD_FAMILY`]: the
+    /// interface font's bold face, for bold text in the Markdown preview.
+    fn apply_font(&mut self, ctx: &egui::Context, name: &str, ui: &str) {
+        use std::sync::Arc;
         let mut defs = egui::FontDefinitions::default();
         // Codicons (VS Code's icons, CC BY 4.0; credited in Help › Licenses): a family of
         // its own, for the completion-kind icons.
         defs.font_data.insert(
             "codicon".into(),
-            std::sync::Arc::new(egui::FontData::from_static(include_bytes!(
+            Arc::new(egui::FontData::from_static(include_bytes!(
                 "../../runtime/fonts/codicon.ttf"
             ))),
         );
         defs.families
             .insert(icon_family(), vec!["codicon".into()]);
+        let face = |bytes: Vec<u8>, index: u32, weight: Option<f32>| {
+            let coords = crate::fonts::text_coords(&bytes, index, 14.0, weight);
+            let mut fd = egui::FontData::from_owned(bytes);
+            fd.index = index;
+            fd.tweak.coords = egui::epaint::text::VariationCoords::new(
+                coords.into_iter().map(|(t, v)| (u32::from_be_bytes(t), v)),
+            );
+            Arc::new(fd)
+        };
         if !name.is_empty() {
             match crate::fonts::load(name) {
                 Some((bytes, index)) => {
-                    let mut fd = egui::FontData::from_owned(bytes);
-                    fd.index = index;
                     defs.font_data
-                        .insert("farsub-editor".into(), std::sync::Arc::new(fd));
+                        .insert("farsub-editor".into(), face(bytes, index, None));
                     defs.families
                         .entry(egui::FontFamily::Monospace)
                         .or_default()
@@ -1084,8 +1112,36 @@ impl Gui {
                 )),
             }
         }
-        // Proportional text (the Markdown preview) falls back to the monospace fonts, which
-        // have arrows and other symbols the built-in proportional font lacks.
+        // The interface font goes first in line for proportional text.
+        let ui_family = if ui.is_empty() {
+            crate::fonts::system_ui_family().map(str::to_string)
+        } else {
+            Some(ui.to_string())
+        };
+        let mut bold = vec![];
+        if let Some(fam) = &ui_family {
+            match crate::fonts::load(fam) {
+                Some((bytes, index)) => {
+                    defs.font_data
+                        .insert("farsub-ui".into(), face(bytes, index, None));
+                    defs.families
+                        .entry(egui::FontFamily::Proportional)
+                        .or_default()
+                        .insert(0, "farsub-ui".into());
+                    if let Some((bytes, index, weight)) = crate::fonts::load_bold(fam) {
+                        defs.font_data
+                            .insert("farsub-ui-bold".into(), face(bytes, index, weight));
+                        bold.push("farsub-ui-bold".to_string());
+                    }
+                }
+                None if !ui.is_empty() => self.app.msg(format!(
+                    "The font \"{ui}\" isn't installed or can't be drawn; using the built-in one"
+                )),
+                None => {}
+            }
+        }
+        // Proportional text falls back to the monospace fonts, which have arrows and other
+        // symbols the built-in proportional font lacks.
         let mono = defs.families.get(&egui::FontFamily::Monospace).cloned().unwrap_or_default();
         let prop = defs.families.entry(egui::FontFamily::Proportional).or_default();
         for f in mono {
@@ -1093,12 +1149,21 @@ impl Gui {
                 prop.push(f);
             }
         }
+        // Bold text: the bold face, then (when there is none, or for characters it lacks)
+        // the regular interface fonts.
+        bold.extend(prop.iter().cloned());
+        defs.families
+            .insert(egui::FontFamily::Name(BOLD_FAMILY.into()), bold);
         // Last in line: symbols the built-in fonts lack (the Markdown preview's copy button).
         defs.font_data.insert(
             "farsub-symbols".into(),
-            std::sync::Arc::new(egui::FontData::from_static(crate::fonts::symbols())),
+            Arc::new(egui::FontData::from_static(crate::fonts::symbols())),
         );
-        for fam in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
+        for fam in [
+            egui::FontFamily::Proportional,
+            egui::FontFamily::Monospace,
+            egui::FontFamily::Name(BOLD_FAMILY.into()),
+        ] {
             defs.families.entry(fam).or_default().push("farsub-symbols".into());
         }
         ctx.set_fonts(defs);

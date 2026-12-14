@@ -30,11 +30,15 @@ impl App {
         }
         // A Markdown preview's text is selected and copied by the preview itself (egui's
         // label selection); the tab's own empty buffer would put a blank line on the
-        // clipboard over it.
+        // clipboard over it. Copy and Cut (Cmd+C, which macOS's menu bar takes before the
+        // window sees the key, or Edit › Copy) ask the preview to copy its selection.
         if self.focus == Focus::Editor
             && self.buf().is_some_and(|b| b.preview.is_some())
             && matches!(cmd, Copy | Cut | Paste | SelectAll)
         {
+            if matches!(cmd, Copy | Cut) {
+                self.preview_copy = true;
+            }
             return;
         }
         match cmd {
@@ -88,13 +92,14 @@ impl App {
                 self.modal = Some(Modal::Palette(p));
                 self.populate_palette();
             }
-            SelectFont => {
-                self.font_before = Some(self.config.editor.font_face.clone());
+            SelectFont | SelectUiFont => {
+                self.font_ui = cmd == SelectUiFont;
+                let cur = self.font_setting().clone();
+                self.font_before = Some(cur.clone());
                 let mut p = Palette::new(Mode::Fonts, "");
                 p.title = "arrows preview, Enter keeps it".into();
                 self.modal = Some(Modal::Palette(p));
                 self.populate_palette();
-                let cur = self.config.editor.font_face.clone();
                 if let Some(Modal::Palette(p)) = &mut self.modal
                     && let Some(i) = p.shown.iter().position(
                         |(i, _)| matches!(&p.items[*i].action, Action::Font(f) if *f == cur),

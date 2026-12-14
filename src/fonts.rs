@@ -92,6 +92,79 @@ pub fn load(family: &str) -> Option<(Vec<u8>, u32)> {
     })?
 }
 
+/// A face of a variable font set for interface text: its optical size (`opsz`, which
+/// otherwise defaults to display sizes on some fonts) at `size`, and its weight (`wght`)
+/// at `weight` when given. Axes the face lacks are left out.
+pub fn text_coords(data: &[u8], index: u32, size: f32, weight: Option<f32>) -> Vec<([u8; 4], f32)> {
+    let Ok(face) = ttf_parser::Face::parse(data, index) else {
+        return vec![];
+    };
+    let mut out = vec![];
+    for a in face.variation_axes() {
+        let tag = a.tag.to_bytes();
+        let want = match &tag {
+            b"opsz" => Some(size),
+            b"wght" => weight,
+            _ => None,
+        };
+        if let Some(v) = want {
+            out.push((tag, v.clamp(a.min_value, a.max_value)));
+        }
+    }
+    out
+}
+
+/// The bold face of `family`: the font file's bytes, the face's index in it, and the
+/// weight to set when it is a variable font (its bold is a setting of the regular face).
+/// None when the family has neither.
+pub fn load_bold(family: &str) -> Option<(Vec<u8>, u32, Option<f32>)> {
+    let names = [fontdb::Family::Name(family)];
+    let id = db().query(&fontdb::Query {
+        families: &names,
+        weight: fontdb::Weight::BOLD,
+        stretch: fontdb::Stretch::Normal,
+        style: fontdb::Style::Normal,
+    })?;
+    let face = db().face(id)?;
+    if !face
+        .families
+        .iter()
+        .any(|(n, _)| n.eq_ignore_ascii_case(family))
+    {
+        return None;
+    }
+    let heavy = face.weight.0 >= 600;
+    db().with_face_data(id, |data, index| {
+        if !has_outlines(data, index) {
+            return None;
+        }
+        if heavy {
+            return Some((data.to_vec(), index, None));
+        }
+        let f = ttf_parser::Face::parse(data, index).ok()?;
+        let axis = f.variation_axes().into_iter().find(|a| &a.tag.to_bytes() == b"wght")?;
+        (axis.max_value >= 600.0).then(|| (data.to_vec(), index, Some(700f32.min(axis.max_value))))
+    })?
+}
+
+/// The family `ui_font = ""` stands for: this system's own interface font (the first of
+/// these that is installed), or None to use the built-in one.
+pub fn system_ui_family() -> Option<&'static str> {
+    let candidates: &[&str] = if cfg!(target_os = "macos") {
+        &["System Font", "Helvetica Neue"]
+    } else if cfg!(windows) {
+        &["Segoe UI"]
+    } else {
+        &["Cantarell", "Ubuntu", "Noto Sans", "DejaVu Sans", "Liberation Sans"]
+    };
+    candidates.iter().copied().find(|name| {
+        let names = [fontdb::Family::Name(name)];
+        db().query(&fontdb::Query { families: &names, ..Default::default() })
+            .and_then(|id| db().face(id))
+            .is_some_and(|f| f.families.iter().any(|(n, _)| n.eq_ignore_ascii_case(name)))
+    })
+}
+
 /// A font for symbols the built-in one lacks: the bundled codicons, with their copy and
 /// check icons as 🗐 and ✔ (what the Markdown preview's code blocks draw their copy
 /// button with). A fallback after the other fonts, so it only draws those two.
@@ -168,6 +241,28 @@ mod tests {
         assert!(f.glyph_index('\u{1F5D0}').is_some());
         assert!(f.glyph_index('\u{2714}').is_some());
         assert!(f.glyph_index('a').is_none(), "only those two");
+    }
+
+    /// The system's interface font is found, with a bold face (macOS's is a variable font:
+    /// its bold is a weight setting of the one face).
+    #[test]
+    fn system_ui_font_has_a_bold_face() {
+        let found = super::system_ui_family();
+        #[cfg(any(target_os = "macos", windows))]
+        assert!(found.is_some(), "every Mac and PC has one");
+        let Some(f) = found else {
+            return;
+        };
+        let (_, _, weight) = super::load_bold(f).expect("bold");
+        if f == "System Font" {
+            assert_eq!(weight, Some(700.0));
+        }
+        if let Some((data, index)) = super::load(f) {
+            let c = super::text_coords(&data, index, 14.0, Some(700.0));
+            if f == "System Font" {
+                assert!(c.contains(&(*b"wght", 700.0)) && c.contains(&(*b"opsz", 17.0)), "{c:?}");
+            }
+        }
     }
 
     /// Every installed family loads into egui and draws text without panicking (what

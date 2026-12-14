@@ -136,6 +136,7 @@ pub fn default_label(cmd: Command) -> String {
         ClockSettings => Some("Clock…"),
         SelectTheme => Some("Color Theme…"),
         SelectFont => Some("Font…"),
+        SelectUiFont => Some("UI Font…"),
         OpenSettings => Some("Settings & Languages…"),
         OpenKeymap => Some("Key Bindings…"),
         OpenConfigFolder => Some("Open Config Folder"),

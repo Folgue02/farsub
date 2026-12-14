@@ -28,6 +28,10 @@ pub struct EditorConfig {
     /// The editor font: an installed font family ("" = the built-in one). Preferences ›
     /// Select Font picks it.
     pub font_face: String,
+    /// The interface font (sidebar, menus, tabs, panels, the Markdown preview): an installed
+    /// font family ("" = this system's own, e.g. San Francisco on macOS). Preferences ›
+    /// Select UI Font picks it.
+    pub ui_font: String,
     /// Scale for the whole interface (all fonts, widgets, spacing), like browser zoom.
     /// 1.0 = 100%. Separate from font_size, which only sizes the editor text.
     pub ui_scale: f32,
@@ -103,6 +107,7 @@ impl Default for EditorConfig {
         EditorConfig {
             font_size: 14.0,
             font_face: String::new(),
+            ui_font: String::new(),
             ui_scale: 1.0,
             tab_size: 4,
             use_tabs: false,
@@ -1046,6 +1051,9 @@ font_size = 14.0
 # An installed font family for the editor text, e.g. "JetBrains Mono" ("" = built-in).
 # Preferences › Select Font… lists them and sets this for you.
 font_face = ""
+# An installed font family for the interface and the Markdown preview ("" = the system's
+# own). Preferences › Select UI Font… lists them and sets this for you.
+ui_font = ""
 # Scale the whole interface: fonts, sidebar, tabs, menus, panels (1.25 = 125%).
 ui_scale = 1.0
 tab_size = 4

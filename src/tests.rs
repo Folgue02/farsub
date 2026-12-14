@@ -5924,8 +5924,9 @@ fn markdown_preview() {
         steps(&mut h, 1);
     }
     mouse(&mut h, to, false);
-    press(&mut h, CMD, Key::C);
-    h.event(Event::Copy);
+    // Through the Copy command, as macOS's menu bar sends Cmd+C (the key never reaches
+    // the window there).
+    h.state_mut().app.run(Command::Copy);
     h.step();
     let copied: Vec<String> = h
         .output()
@@ -5997,4 +5998,81 @@ fn markdown_preview() {
     h.state_mut().app.run(Command::MarkdownPreview);
     assert_eq!(h.state().app.buffers.iter().filter(|b| b.preview.is_some()).count(), 1);
     assert_eq!(h.state().app.status_message(), Some("Markdown preview is for Markdown files"));
+}
+
+/// The interface font defaults to the system's own, and bold text in the Markdown preview
+/// is drawn in its bold face (wider than the regular one), not only in a brighter color.
+#[test]
+fn markdown_bold_uses_the_interface_fonts_bold_face() {
+    use crate::commands::Command;
+    use egui_kittest::kittest::Queryable;
+    let Some(sys) = crate::fonts::system_ui_family() else {
+        eprintln!("no known system interface font; skipping");
+        return;
+    };
+    assert!(crate::fonts::load_bold(sys).is_some(), "{sys} has a bold face");
+    let d = project(
+        "mdbold",
+        &[("a.md", "# Heading\n\nPlain words and **bold words** here.\n\n| Head | Cell |\n|---|---|\n| x | **strong** |\n")],
+    );
+    let mut h = harness(&d);
+    h.state_mut().app.open_file(&d.join("a.md"), true);
+    steps(&mut h, 2);
+    h.state_mut().app.run(Command::MarkdownPreview);
+    steps(&mut h, 4);
+    assert!(h.query_by_label_contains("bold words").is_some());
+    let width = |family: egui::FontFamily| {
+        h.ctx.fonts_mut(|f| {
+            f.layout_no_wrap("bold words".into(), egui::FontId::new(14.0, family), egui::Color32::WHITE)
+                .size()
+                .x
+        })
+    };
+    let regular = width(egui::FontFamily::Proportional);
+    let bold = width(egui::FontFamily::Name(crate::gui::BOLD_FAMILY.into()));
+    assert!(bold > regular + 1.0, "bold {bold} vs regular {regular}");
+    shot(&mut h, "markdown_bold");
+}
+
+/// Select UI Font previews an installed family for the interface, Esc puts the old one
+/// back, Enter keeps it in the settings file as `ui_font`; the editor font is untouched.
+#[test]
+fn select_ui_font_previews_and_keeps_it_in_the_settings() {
+    use crate::palette::Action;
+    let d = project("uifont", &[("a.txt", "some text\n")]);
+    let mut h = harness(&d);
+    h.state_mut().app.open_file(&d.join("a.txt"), true);
+    steps(&mut h, 2);
+    h.state_mut().app.run(crate::commands::Command::SelectUiFont);
+    steps(&mut h, 2);
+    let pick = {
+        let Some(Modal::Palette(p)) = &h.state().app.modal else {
+            panic!("font list")
+        };
+        assert!(p.items[0].label.starts_with("System"), "{}", p.items[0].label);
+        assert_eq!(p.items[0].detail, "current");
+        ["Georgia", "Verdana", "Arial", "DejaVu Serif", "Liberation Serif"]
+            .into_iter()
+            .find(|f| p.items.iter().any(|i| matches!(&i.action, Action::Font(n) if n == f)))
+            .map(String::from)
+    };
+    let Some(pick) = pick else {
+        eprintln!("no known font installed; skipping the rest");
+        return;
+    };
+    typ(&mut h, &pick);
+    steps(&mut h, 3);
+    assert_eq!(h.state().app.config.editor.ui_font, pick, "previewed");
+    assert_eq!(h.state().app.config.editor.font_face, "");
+    shot(&mut h, "select_ui_font");
+    press(&mut h, Modifiers::NONE, Key::Escape);
+    assert_eq!(h.state().app.config.editor.ui_font, "");
+    h.state_mut().app.run(crate::commands::Command::SelectUiFont);
+    typ(&mut h, &pick);
+    press(&mut h, Modifiers::NONE, Key::Enter);
+    let cfg = std::fs::read_to_string(d.join(".farsub-test-config.toml")).unwrap();
+    assert!(cfg.contains(&format!("ui_font = \"{pick}\"")), "{cfg}");
+    assert!(!cfg.contains("font_face"), "{cfg}");
+    steps(&mut h, 3);
+    assert_eq!(h.state().app.config.editor.ui_font, pick);
 }
