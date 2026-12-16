@@ -278,7 +278,7 @@ impl Gui {
             match row {
                 ProblemRow::File { path, count } => {
                     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                    draw_icon(&clip, &self.app.config, &mut self.icon_tex, Pos2::new(rr.left() + 20.0, y), &name, false, false, 1.0, bg);
+                    draw_icon(&clip, &self.app.config, &mut self.icon_tex, Pos2::new(rr.left() + 20.0, y), &name, false, false, 1.0, bg, c.fg);
                     let t = clip.text(Pos2::new(rr.left() + 32.0, y), Align2::LEFT_CENTER, &name, font.clone(), c.fg);
                     let rel = self.app.rel(path);
                     let dir = rel.strip_suffix(name.as_str()).unwrap_or("").trim_end_matches(['/', '\\']);

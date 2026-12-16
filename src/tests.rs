@@ -2258,7 +2258,11 @@ fn file_icons_and_icon_packages() {
     .unwrap();
     let c2 = Config::load_from(Some(d.join("cfg/config.toml")));
     assert_eq!(c2.icon_packages, ["Other Icons"]);
-    assert!(c2.icon_for("main.rs").unwrap().image.is_none());
+    // Not Pixel Icons' image: the built-in logo.
+    assert_eq!(
+        c2.icon_for("main.rs").unwrap().image.as_deref(),
+        Some("icons/rust.svg")
+    );
     // In the GUI the package images are drawn (decoded once, cached).
     let mut cfg = test_config(&d);
     cfg.icons = c.icons.clone();
@@ -6603,4 +6607,74 @@ fn palette_scrolls_with_the_wheel() {
     h.event(Event::Text("zoom".into()));
     steps(&mut h, 3);
     assert_eq!((pal(&h).0, pal(&h).1), (0, 0));
+}
+
+/// Every built-in icon rule's logo is embedded and renders; every embedded logo is used.
+#[test]
+fn builtin_logos_load() {
+    let c = Config::builtin();
+    let mut used = std::collections::HashSet::new();
+    for d in c.icons.iter().filter(|d| d.image.is_some()) {
+        let path = PathBuf::from(d.image.clone().unwrap());
+        assert!(crate::config::builtin_icon(&path).is_some(), "{path:?} embedded");
+        let img = crate::gui::load_icon_for_test(&path, 32).expect("renders");
+        assert_eq!(img.size, [32, 32]);
+        let ink = img.pixels.iter().filter(|p| p.a() > 128).count();
+        assert!(ink > 40, "{path:?}: {ink} pixels drawn");
+        if let Some(t) = &d.tint {
+            assert!(t == "text" || crate::config::parse_hex_color(t).is_some(), "{t}");
+        }
+        used.insert(path.to_string_lossy().into_owned());
+    }
+    for (name, _) in crate::config::RUNTIME_ICONS {
+        assert!(used.contains(*name), "{name} isn't used by icons.toml");
+    }
+    assert_eq!(c.icon_for("main.rs").unwrap().tint.as_deref(), Some("text"));
+    assert_eq!(c.icon_for("app.py").unwrap().image.as_deref(), Some("icons/python.svg"));
+    assert_eq!(c.icon_for("App.tsx").unwrap().image.as_deref(), Some("icons/react.svg"));
+    assert!(c.icon_for("data.xml").unwrap().image.is_none(), "xml keeps its badge");
+}
+
+/// The sidebar and tabs show the language logos, rendered at the screen's pixel size;
+/// one-colour logos (Rust) are drawn in the theme's text colour, on dark and light
+/// themes alike.
+#[test]
+fn sidebar_shows_language_logos() {
+    let d = project(
+        "logos",
+        &[
+            ("src/main.rs", "fn main() {}\n"),
+            ("app.py", "print(1)\n"),
+            ("index.ts", "let a = 1\n"),
+            ("App.jsx", "x\n"),
+            ("README.md", "# hi\n"),
+            ("Cargo.toml", "[package]\n"),
+            ("config.yaml", "a: 1\n"),
+            ("data.json", "{}\n"),
+            ("run.sh", "echo\n"),
+            ("go.mod", "module x\n"),
+            ("style.css", "a{}\n"),
+            ("page.html", "<p>\n"),
+            ("init.lua", "x=1\n"),
+            ("data.xml", "<a/>\n"),
+            ("notes.txt", "x\n"),
+        ],
+    );
+    let mut h = harness(&d);
+    h.state_mut().app.open_file(&d.join("app.py"), true);
+    h.state_mut().app.open_file(&d.join("Cargo.toml"), true);
+    steps(&mut h, 3);
+    let imgs = h.state().icon_images_for_test();
+    let ppp = h.ctx.pixels_per_point();
+    let px = (16.0 * ppp).round() as u32;
+    let has = |name: &str, one: bool| {
+        imgs.iter().any(|(p, s, o, ok)| p.ends_with(name) && *s == px && *o == one && *ok)
+    };
+    assert!(has("rust.svg", true), "{imgs:?}");
+    assert!(has("python.svg", false), "{imgs:?}");
+    assert!(has("lua.svg", true), "{imgs:?}");
+    shot(&mut h, "logos_dark");
+    h.state_mut().app.apply_theme("GitHub");
+    steps(&mut h, 3);
+    shot(&mut h, "logos_light");
 }

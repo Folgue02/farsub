@@ -179,9 +179,20 @@ pub struct IconDef {
     pub label: String,
     #[serde(default)]
     pub color: String,
-    /// A PNG instead of the label badge (icon packages); resolved to an absolute path.
+    /// A PNG or SVG instead of the label badge; resolved to an absolute path for
+    /// packages and the user's icons.toml, `icons/<name>.svg` for the built-in logos.
     #[serde(default)]
     pub image: Option<String>,
+    /// Draw the image in one colour: "text" (the theme's text colour, for black logos
+    /// that would vanish on dark themes) or "#RRGGBB". Its own colours otherwise.
+    #[serde(default)]
+    pub tint: Option<String>,
+}
+
+/// A built-in icon image (`icons/<name>.svg` in runtime/), if the path names one.
+pub fn builtin_icon(path: &Path) -> Option<&'static [u8]> {
+    let p = path.to_str()?;
+    RUNTIME_ICONS.iter().find(|(n, _)| *n == p).map(|(_, b)| *b)
 }
 
 #[derive(Deserialize, Default)]

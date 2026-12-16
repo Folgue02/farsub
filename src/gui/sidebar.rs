@@ -162,6 +162,7 @@ impl Gui {
                 n.is_dir && t.arrow(&n.path) > 0.5,
                 alpha,
                 c.side,
+                c.fg,
             );
             let is_cur = current.as_deref() == Some(n.path.as_path());
             let is_cut = cut.iter().any(|p| n.path.starts_with(p));

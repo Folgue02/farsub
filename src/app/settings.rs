@@ -354,7 +354,7 @@ impl App {
         }
     }
 
-    pub(super) fn apply_theme(&mut self, name: &str) {
+    pub(crate) fn apply_theme(&mut self, name: &str) {
         self.syn.set_theme(name);
         for b in &mut self.buffers {
             b.hl.invalidate(0);
