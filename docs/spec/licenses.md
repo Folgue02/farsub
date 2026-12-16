@@ -25,5 +25,7 @@ license texts. Running it again goes to the tab already open.
 - Bundled fonts: each `runtime/fonts/<name>.ttf` comes with `<name>-LICENSE.txt` (its
   source in the first lines, then the license), listed under that first line's name
   (Codicons, CC BY 4.0).
+- Bundled logos: the Devicon file-type logos in `runtime/icons/`, listed from
+  `runtime/icons/LICENSE.txt` (their source and commit, then the MIT license).
 - Language servers and grammars FarSub downloads at runtime aren't part of the build and
   aren't listed.

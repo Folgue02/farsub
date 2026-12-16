@@ -43,6 +43,21 @@ fn main() {
         .unwrap();
     }
     src.push_str("];\n");
+    // File-icon logos (runtime/icons/*.svg), as bytes.
+    src.push_str("pub const RUNTIME_ICONS: &[(&str, &[u8])] = &[\n");
+    let mut icons: Vec<_> = std::fs::read_dir(root.join("icons"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "svg"))
+        .collect();
+    icons.sort();
+    for p in icons {
+        let name = format!("icons/{}", p.file_name().unwrap().to_string_lossy());
+        writeln!(src, "    ({name:?}, include_bytes!({:?})),", p.to_string_lossy()).unwrap();
+    }
+    src.push_str("];\n");
     let out_dir = Path::new(&std::env::var("OUT_DIR").unwrap()).to_path_buf();
     std::fs::write(out_dir.join("runtime_files.rs"), src).unwrap();
     bundle_syntaxes(&root.join("syntaxes"), &out_dir.join("syntaxes.packdump"));

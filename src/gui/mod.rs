@@ -22,6 +22,8 @@ mod editor_view;
 mod find_view;
 mod markdown;
 mod icons;
+#[cfg(test)]
+pub(crate) use icons::load_icon as load_icon_for_test;
 mod menus;
 mod modals;
 mod palette_view;
@@ -359,7 +361,16 @@ impl Gui {
     pub fn icon_textures_for_test(&self) -> Vec<(PathBuf, bool)> {
         self.icon_tex
             .iter()
-            .map(|(p, t)| (p.clone(), t.is_some()))
+            .map(|((p, _, _), t)| (p.clone(), t.is_some()))
+            .collect()
+    }
+
+    /// The icon images loaded: (file, pixel size, one colour, loaded).
+    #[cfg(test)]
+    pub fn icon_images_for_test(&self) -> Vec<(PathBuf, u32, bool, bool)> {
+        self.icon_tex
+            .iter()
+            .map(|((p, px, one), t)| (p.clone(), *px, *one, t.is_some()))
             .collect()
     }
 

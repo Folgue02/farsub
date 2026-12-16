@@ -2,31 +2,43 @@
 
 use super::*;
 
-/// Draw a file or folder icon centred at `at` (sidebar, tabs, Goto Anything). Folders are a
-/// drawn folder shape (open or closed); files a coloured badge with a short label, both
-/// from icons.toml.
-pub(super) type IconTextures = HashMap<PathBuf, Option<egui::TextureHandle>>;
+/// Icon images by (file, pixel size, drawn in one colour): an SVG is rendered at the
+/// screen's pixel size (sharp at any `ui_scale`); None when it doesn't load.
+pub(super) type IconTextures = HashMap<(PathBuf, u32, bool), Option<egui::TextureHandle>>;
 
-/// Draw a package icon image if it loads; returns false to fall back to the drawn icon.
+/// Size of an icon, in points.
+const ICON: f32 = 16.0;
+
+/// Draw an icon image (a built-in logo or a package's PNG or SVG) centred at `at`;
+/// returns false when it doesn't load, to fall back to the drawn icon. `one_colour`
+/// draws its shape in `tint`; otherwise `tint` only fades it.
 pub(super) fn draw_icon_image(
     p: &Painter,
     tex: &mut IconTextures,
     path: &Path,
     at: Pos2,
     tint: Color32,
+    one_colour: bool,
 ) -> bool {
-    let t = tex.entry(path.to_path_buf()).or_insert_with(|| {
-        let img = image::open(path).ok()?.to_rgba8();
-        let (w, h) = img.dimensions();
-        let ci = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], img.as_raw());
+    let px = (ICON * p.ctx().pixels_per_point()).round().max(1.0) as u32;
+    let key = (path.to_path_buf(), px, one_colour);
+    let t = tex.entry(key).or_insert_with(|| {
+        let mut ci = load_icon(path, px)?;
+        if one_colour {
+            // White with the image's coverage: the tint colours it.
+            for c in ci.pixels.iter_mut() {
+                let a = c.a();
+                *c = Color32::from_rgba_premultiplied(a, a, a, a);
+            }
+        }
         Some(p.ctx().load_texture(
-            format!("icon:{}", path.display()),
+            format!("icon:{}@{px}", path.display()),
             ci,
             egui::TextureOptions::LINEAR,
         ))
     });
     let Some(t) = t else { return false };
-    let r = Rect::from_center_size(at, Vec2::splat(16.0));
+    let r = Rect::from_center_size(at, Vec2::splat(ICON));
     p.image(
         t.id(),
         r,
@@ -36,6 +48,54 @@ pub(super) fn draw_icon_image(
     true
 }
 
+/// An icon image as a `px`-pixel square: SVGs (built-in or from a file) rendered to fit
+/// it, centred; other images (PNG) as they are.
+pub(crate) fn load_icon(path: &Path, px: u32) -> Option<egui::ColorImage> {
+    let svg = path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("svg"));
+    if !svg {
+        let img = image::open(path).ok()?.to_rgba8();
+        let (w, h) = img.dimensions();
+        return Some(egui::ColorImage::from_rgba_unmultiplied(
+            [w as usize, h as usize],
+            img.as_raw(),
+        ));
+    }
+    let data = match crate::config::builtin_icon(path) {
+        Some(b) => std::borrow::Cow::Borrowed(b),
+        None => std::borrow::Cow::Owned(std::fs::read(path).ok()?),
+    };
+    use resvg::{tiny_skia, usvg};
+    let tree = usvg::Tree::from_data(
+        &data,
+        &usvg::Options::default(),
+        &usvg::Resolvers::default(),
+    )
+    .ok()?;
+    let size = tree.size();
+    let scale = px as f32 / size.width().max(size.height());
+    let (w, h) = (size.width() * scale, size.height() * scale);
+    let mut pix = tiny_skia::Pixmap::new(px, px)?;
+    let at = tiny_skia::Transform::from_row(
+        scale,
+        0.0,
+        0.0,
+        scale,
+        (px as f32 - w) / 2.0,
+        (px as f32 - h) / 2.0,
+    );
+    resvg::render(&tree, at, &mut pix.as_mut());
+    Some(egui::ColorImage::from_rgba_premultiplied(
+        [px as usize, px as usize],
+        pix.data(),
+    ))
+}
+
+/// Draw a file or folder icon centred at `at` (sidebar, tabs, Goto Anything, Problems):
+/// the file type's logo or image from icons.toml, else a coloured badge with a short
+/// label; folders an open or closed folder. `bg` is what it's drawn on, `fg` the text
+/// colour (one-colour logos take it).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn draw_icon(
     p: &Painter,
@@ -47,6 +107,7 @@ pub(super) fn draw_icon(
     open: bool,
     alpha: f32,
     bg: Color32,
+    fg: Color32,
 ) {
     if !cfg.editor.file_icons {
         return;
@@ -60,14 +121,24 @@ pub(super) fn draw_icon(
             &cfg.folder_images.0
         };
         if let Some(path) = img
-            && draw_icon_image(p, tex, path, at, tint)
+            && draw_icon_image(p, tex, path, at, tint, false)
         {
             return;
         }
-    } else if let Some(path) = cfg.icon_for(name).and_then(|d| d.image.as_ref())
-        && draw_icon_image(p, tex, Path::new(path), at, tint)
+    } else if let Some(d) = cfg.icon_for(name)
+        && let Some(path) = d.image.as_ref()
     {
-        return;
+        let one = match d.tint.as_deref() {
+            None => None,
+            Some("text") => Some(fg),
+            Some(h) => {
+                crate::config::parse_hex_color(h).map(|(r, g, b)| Color32::from_rgb(r, g, b))
+            }
+        };
+        let col = one.map_or(tint, &fade);
+        if draw_icon_image(p, tex, Path::new(path), at, col, one.is_some()) {
+            return;
+        }
     }
     let hex = |s: Option<&str>, d: Color32| {
         s.and_then(crate::config::parse_hex_color)

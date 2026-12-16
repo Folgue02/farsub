@@ -337,6 +337,15 @@ fn bundled_data(runtime: &Path) -> Vec<Item> {
             texts: vec![(format!("fonts/{file}"), text)],
         });
     }
+    // The file-icon logos in runtime/icons/ (Devicon), with their notice and license.
+    if let Ok(text) = std::fs::read_to_string(runtime.join("icons/LICENSE.txt")) {
+        out.push(Item {
+            name: "Devicon language logos".into(),
+            version: String::new(),
+            license: "MIT".into(),
+            texts: vec![("icons/LICENSE.txt".into(), text)],
+        });
+    }
     // two-face (bat's set): the fallback syntaxes, and the themes most bundled themes
     // were converted from.
     let ack = two_face::acknowledgement::listing();

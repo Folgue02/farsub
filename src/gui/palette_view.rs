@@ -201,6 +201,7 @@ impl Gui {
                     false,
                     1.0,
                     bg,
+                    c.fg,
                 );
                 let tx = rr.left() + 38.0;
                 let clip = p.with_clip_rect(rr.shrink2(Vec2::new(4.0, 0.0)));

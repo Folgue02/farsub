@@ -172,6 +172,7 @@ impl Gui {
                     false,
                     alpha,
                     bg,
+                    c.fg,
                 ),
             }
             // The text stops short of the × (a long title is cut off); a terminal's exit
