@@ -265,6 +265,60 @@ pub struct PreviewBack {
     pub scroll: (usize, usize),
 }
 
+/// A PDF tab: the file and how it's shown. The GUI reads the document (`pdf.rs`) and
+/// moves the view; keys and commands leave their moves in `moves` for it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PdfTab {
+    pub path: PathBuf,
+    /// Zoom (1.0 = the page at its printed size); None = fit the page width to the pane.
+    pub zoom: Option<f32>,
+    /// The zoom shown last frame (what Zoom In/Out step from while fitting the width).
+    pub shown_zoom: f32,
+    /// Top of the view: this page, `frac` of the way down it (0..1, gap included).
+    pub page: usize,
+    pub frac: f32,
+    /// Horizontal scroll in pixels, when pages are wider than the pane.
+    pub x: f32,
+    /// Pages in the document once it's read (0 until then).
+    pub pages: usize,
+    /// The page most of the view shows (the status bar's "Page n of m").
+    pub current: usize,
+    /// Moves from keys and commands, for the GUI to apply.
+    pub moves: Vec<PdfMove>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PdfMove {
+    /// Scroll by this many pixels (down is positive).
+    Pixels(f32),
+    /// Scroll by this many view heights (Page Up / Down).
+    Screens(f32),
+    /// Show this page from its top.
+    Page(usize),
+    Start,
+    End,
+}
+
+impl PdfTab {
+    pub fn new(path: PathBuf) -> PdfTab {
+        PdfTab {
+            path,
+            zoom: None,
+            shown_zoom: 1.0,
+            page: 0,
+            frac: 0.0,
+            x: 0.0,
+            pages: 0,
+            current: 0,
+            moves: Vec::new(),
+        }
+    }
+}
+
+/// The zoom steps of a PDF tab.
+pub const PDF_ZOOM_MIN: f32 = 0.25;
+pub const PDF_ZOOM_MAX: f32 = 8.0;
+
 /// `Preview::src` when the file shown isn't open in a tab.
 pub const NO_SOURCE: usize = usize::MAX;
 
@@ -325,6 +379,8 @@ pub struct Buffer {
     pub pomodoro: bool,
     /// A Markdown preview tab: the file it renders.
     pub preview: Option<Preview>,
+    /// A PDF tab: the document it shows.
+    pub pdf: Option<PdfTab>,
     /// What `.editorconfig` says about this file (read when it gets its path).
     pub ec: crate::editorconfig::Rules,
     /// With word wrap: which visual row of the `scroll_y` line is at the top.
@@ -409,6 +465,7 @@ impl Buffer {
             term: None,
             pomodoro: false,
             preview: None,
+            pdf: None,
             ec: Default::default(),
             scroll_row: 0,
             scroll_px: 0.0,
@@ -433,9 +490,9 @@ impl Buffer {
         }
     }
 
-    /// A tab that isn't text: a terminal, the pomodoro or a Markdown preview.
+    /// A tab that isn't text: a terminal, the pomodoro, a Markdown preview or a PDF.
     pub fn is_view(&self) -> bool {
-        self.term.is_some() || self.pomodoro || self.preview.is_some()
+        self.term.is_some() || self.pomodoro || self.preview.is_some() || self.pdf.is_some()
     }
 
     pub fn name(&self) -> String {

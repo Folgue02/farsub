@@ -143,7 +143,11 @@ impl App {
                 items
             }
             Mode::Line => {
-                title = "Goto line".into();
+                title = match self.buf().and_then(|b| b.pdf.as_ref()) {
+                    Some(p) if p.pages > 0 => format!("Go to page (1–{})", p.pages),
+                    Some(_) => "Go to page".into(),
+                    None => "Goto line".into(),
+                };
                 vec![]
             }
             Mode::WorkspaceSymbols => {
@@ -540,6 +544,11 @@ impl App {
 
     pub(super) fn palette_accept(&mut self, p: Palette) {
         if p.mode == Mode::Line {
+            if let Ok(n) = p.needle().trim().parse::<usize>()
+                && self.pdf_goto_page(n)
+            {
+                return;
+            }
             if let Ok(n) = p.needle().trim().parse::<usize>()
                 && let Some(b) = self.buf_mut()
             {

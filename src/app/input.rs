@@ -182,6 +182,7 @@ impl App {
             let in_pomodoro = self.focus == Focus::Editor && self.buf().is_some_and(|b| b.pomodoro);
             let in_preview =
                 self.focus == Focus::Editor && self.buf().is_some_and(|b| b.preview.is_some());
+            let in_pdf = self.focus == Focus::Editor && self.buf().is_some_and(|b| b.pdf.is_some());
             match &mut self.modal {
                 Some(Modal::Servers(_)) => self.servers_char(c),
                 Some(Modal::LspInfo(_)) => self.lsp_info_char(c),
@@ -217,6 +218,7 @@ impl App {
                 None if in_pomodoro => self.pomodoro_char(c),
                 // A Markdown preview takes no typing.
                 None if in_preview => {}
+                None if in_pdf => self.pdf_char(c),
                 // The Problems list takes no typing.
                 None if self.focus == Focus::Problems => {}
                 None => self.editor_text(c),

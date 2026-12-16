@@ -38,6 +38,7 @@ the command, `.farsub-project` / `.farsub-workspace` files, config and data fold
 - [Menus and keys](spec/menus-and-keys.md): menu bars, platform key defaults, the keymap
 - [Markdown preview](spec/markdown-preview.md): the preview tab, side by side or in the
   same group
+- [PDF tabs](spec/pdf.md): viewing PDFs in a tab, scrolling, zoom, go to page
 - [Clock, pomodoro and alarm](spec/timers.md): the tab-strip widgets, their dialogs, the pomodoro tab,
   alerts and theme colors
 - [Licenses and attribution](spec/licenses.md): the Help page listing every crate and

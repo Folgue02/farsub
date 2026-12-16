@@ -49,6 +49,7 @@ mod input;
 mod lsp_client;
 mod markdown;
 mod menus;
+mod pdf;
 mod modal;
 mod palettes;
 mod problems;

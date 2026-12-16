@@ -181,6 +181,10 @@ impl Gui {
             self.draw_markdown_preview(ui, p, r, c, g, cur);
             return None;
         }
+        if self.app.buffers[cur].pdf.is_some() {
+            self.draw_pdf(ui, p, r, c, g, cur);
+            return None;
+        }
         if let Some(id) = self.app.buffers[cur].term {
             // A terminal tab: the terminal fills the editor area.
             p.rect_filled(r, 0.0, terminal_bg(c));

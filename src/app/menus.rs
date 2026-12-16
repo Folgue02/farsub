@@ -26,6 +26,12 @@ impl App {
                     || self.tab_file().is_some()
             }
             RevealInSidebar if view_tab => self.tab_file().is_some(),
+            // A PDF tab scrolls, zooms and goes to a page.
+            GotoLine | ZoomIn | ZoomOut | ZoomReset
+                if self.buf().is_some_and(|b| b.pdf.is_some()) =>
+            {
+                true
+            }
             c if view_tab && !works_in_terminal_tab(c) => false,
             // Text commands edit the focused input (find, palette, console line…).
             c if crate::lineedit::accepts(c) && self.has_input() => true,

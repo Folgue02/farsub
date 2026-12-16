@@ -35,6 +35,7 @@ mod packages;
 mod palette;
 mod proc;
 mod paths;
+mod pdf;
 mod picker;
 mod project;
 mod schemas;

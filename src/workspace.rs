@@ -38,6 +38,18 @@ pub struct BufferState {
     /// A Markdown preview of `path`, not the file itself.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub preview: bool,
+    /// A PDF tab: `path` shown at `scroll.0` (the page at the top) and this zoom (None =
+    /// fit the width).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pdf: Option<PdfState>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+pub struct PdfState {
+    #[serde(default)]
+    pub page: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zoom: Option<f32>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
@@ -136,6 +148,15 @@ mod tests {
                     word_wrap: Some(false),
                     pinned: true,
                     preview: false,
+                    pdf: None,
+                },
+                BufferState {
+                    path: Some("/x/paper.pdf".into()),
+                    pdf: Some(PdfState {
+                        page: 4,
+                        zoom: Some(1.5),
+                    }),
+                    ..Default::default()
                 },
                 BufferState {
                     path: Some("/x/README.md".into()),

@@ -14,6 +14,9 @@ impl Gui {
         let app = &self.app;
         // A terminal or pomodoro tab has no line, column, syntax or indentation.
         let text_buf = app.buf().filter(|b| !b.is_view());
+        if let Some(st) = app.pdf_status() {
+            left = st;
+        }
         if let Some(b) = text_buf {
             left = format!("Line {}, Column {}", b.cursor.line + 1, b.cursor.col + 1);
             if b.multi() {

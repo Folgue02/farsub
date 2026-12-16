@@ -151,7 +151,9 @@ impl App {
         // Markdown previews of a saved file are.
         let kept = |b: &&Buffer| match &b.preview {
             Some(p) => p.path.is_some(),
-            None => !b.is_view() && (b.path.is_some() || (hot && b.modified)),
+            None => {
+                b.pdf.is_some() || (!b.is_view() && (b.path.is_some() || (hot && b.modified)))
+            }
         };
         let buffers = self
             .buffers
@@ -165,6 +167,19 @@ impl App {
                     preview: true,
                     ..Default::default()
                 },
+                None if b.pdf.is_some() => {
+                    let p = b.pdf.as_ref().unwrap();
+                    BufferState {
+                        path: Some(p.path.clone()),
+                        group: b.group,
+                        pinned: b.pinned,
+                        pdf: Some(crate::workspace::PdfState {
+                            page: p.page,
+                            zoom: p.zoom,
+                        }),
+                        ..Default::default()
+                    }
+                }
                 None => BufferState {
                     pinned: b.pinned,
                     group: b.group,
@@ -179,6 +194,7 @@ impl App {
                         .indent_override
                         .then(|| (b.indent_unit == "\t", b.tab_size)),
                     preview: false,
+                    pdf: None,
                 },
             })
             .collect();
@@ -251,6 +267,19 @@ impl App {
                 if let Some(p) = bs.path.clone().filter(|p| p.is_file()) {
                     let i = self.push_preview(crate::editor::NO_SOURCE, Some(p), self.group);
                     self.buffers[i].pinned = bs.pinned;
+                }
+                continue;
+            }
+            if let Some(st) = &bs.pdf {
+                if let Some(p) = bs.path.clone().filter(|p| p.is_file()) {
+                    let i = self.open_pdf(&p, false);
+                    let b = &mut self.buffers[i];
+                    b.group = bs.group.min(self.layout - 1);
+                    b.pinned = bs.pinned;
+                    if let Some(t) = b.pdf.as_mut() {
+                        t.zoom = st.zoom;
+                        t.moves.push(crate::editor::PdfMove::Page(st.page));
+                    }
                 }
                 continue;
             }

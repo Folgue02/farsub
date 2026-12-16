@@ -217,7 +217,9 @@ impl Gui {
                         missing = Some(path);
                     } else if is_markdown_path(&path) {
                         follow = Some(path);
-                    } else if path.is_file() && crate::encoding::file_looks_text(&path) {
+                    } else if path.is_file()
+                        && (crate::encoding::file_looks_text(&path) || crate::pdf::is_pdf(&path))
+                    {
                         edit = Some(path);
                     } else if let Ok(abs) = url::Url::from_file_path(&path) {
                         u.url = abs.to_string();

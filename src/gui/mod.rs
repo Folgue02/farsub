@@ -25,6 +25,7 @@ mod icons;
 mod menus;
 mod modals;
 mod palette_view;
+mod pdf_view;
 mod panel;
 mod popups;
 mod sidebar;
@@ -212,6 +213,10 @@ pub struct Gui {
     md_text: HashMap<usize, (i32, std::sync::Arc<markdown::Doc>)>,
     /// Files whose preview reads them from disk (their tab is closed), by modified time.
     md_disk: HashMap<PathBuf, (Option<std::time::SystemTime>, std::sync::Arc<markdown::Doc>)>,
+    /// Open PDF tabs' documents and page textures, by buffer id.
+    pdfs: HashMap<usize, pdf_view::PdfView>,
+    /// Where a PDF's scrollbar thumb was grabbed (pixels below its top).
+    pdf_grab: Option<f32>,
     /// A preview's heading to scroll to (a followed `#anchor` link), by preview id.
     md_anchor: HashMap<usize, String>,
     /// Where the keyboard-opened context menu should appear (cursor / selected row).
@@ -315,6 +320,8 @@ impl Gui {
             md_cache: Default::default(),
             md_text: HashMap::new(),
             md_disk: HashMap::new(),
+            pdfs: HashMap::new(),
+            pdf_grab: None,
             md_anchor: HashMap::new(),
             keyboard_spot: None,
             sidebar_sel_px: None,
@@ -442,6 +449,7 @@ impl Gui {
     pub fn frame(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         rotate_popups(&ctx);
+        self.prune_pdfs();
         self.remote_requests(&ctx);
         let ctrl = ctx.input(|i| i.modifiers.ctrl);
         self.app.track_recent(ctrl);

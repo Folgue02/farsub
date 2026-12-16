@@ -115,12 +115,13 @@ impl App {
         self.tab_file()
     }
 
-    /// The current tab's file: its own, or for a Markdown preview the file it shows.
-    pub(super) fn tab_file(&self) -> Option<PathBuf> {
+    /// The current tab's file: its own, or for a Markdown preview or a PDF the file it shows.
+    pub(crate) fn tab_file(&self) -> Option<PathBuf> {
         let b = self.buf()?;
-        match &b.preview {
-            Some(p) => p.path.clone(),
-            None => b.path.clone(),
+        match (&b.preview, &b.pdf) {
+            (Some(p), _) => p.path.clone(),
+            (_, Some(p)) => Some(p.path.clone()),
+            _ => b.path.clone(),
         }
     }
 }

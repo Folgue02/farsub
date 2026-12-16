@@ -19,6 +19,9 @@ impl App {
             }
             return Some(i);
         }
+        if crate::pdf::is_pdf(&path) {
+            return Some(self.open_pdf(&path, focus));
+        }
         let bytes = match std::fs::read(&path) {
             Ok(b) => b,
             Err(e) => {
@@ -517,7 +520,7 @@ impl App {
     fn close_one(&mut self, i: usize) {
         let was_cur = self.buffers.get(self.cur).map(|b| b.id);
         let b = self.buffers.remove(i);
-        if let Some(p) = &b.path {
+        if let Some(p) = b.path.as_ref().or(b.pdf.as_ref().map(|p| &p.path)) {
             self.closed.push(p.clone());
         }
         // Closing a terminal tab kills its shell (Move Terminal to Panel takes `term`

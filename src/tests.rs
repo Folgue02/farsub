@@ -6604,3 +6604,184 @@ fn palette_scrolls_with_the_wheel() {
     steps(&mut h, 3);
     assert_eq!((pal(&h).0, pal(&h).1), (0, 0));
 }
+
+/// The current tab's PDF state.
+fn pdf_tab(h: &Harness<'static, Gui>) -> crate::editor::PdfTab {
+    h.state().app.buf().unwrap().pdf.clone().expect("a PDF tab")
+}
+
+/// A PDF opens in a tab of its own: its pages are rendered in the background and drawn;
+/// keys scroll and go from page to page, Go to Line goes to a page, the zoom commands
+/// zoom it, and typing does nothing. Opening it again goes to the same tab; closing it
+/// ends its thread, and Reopen Closed brings it back.
+#[test]
+fn pdf_opens_in_a_tab() {
+    use crate::commands::Command;
+    let d = project("pdftab", &[("a.txt", "a\n")]);
+    std::fs::write(d.join("doc.pdf"), crate::pdf::test_pdf::make(&["One", "Two", "Three"])).unwrap();
+    let mut h = harness(&d);
+    let i = h.state_mut().app.open_file(&d.join("doc.pdf"), true).unwrap();
+    let bid = h.state().app.buffers[i].id;
+    assert_eq!(h.state().app.cur, i);
+    let b = h.state().app.buf().unwrap();
+    assert_eq!(b.name(), "doc.pdf");
+    assert!(b.is_view() && b.path.is_none());
+    assert!(wait(&mut h, 10, |g| g.pdf_rendered(bid).contains(&0)), "page 1 rendered");
+    steps(&mut h, 2);
+    shot(&mut h, "pdf_tab");
+    let t = pdf_tab(&h);
+    assert_eq!((t.pages, t.page, t.current, t.zoom), (3, 0, 0, None));
+    // Fit width: the page fills the pane less the margins.
+    assert!(t.shown_zoom > 1.0, "{}", t.shown_zoom);
+    // The page is drawn: the black bar under the text is on screen, white around it.
+    let img = h.render().unwrap();
+    let px = |x: f32, y: f32| {
+        let ppp = img.width() as f32 / 1200.0;
+        let p = img.get_pixel((x * ppp) as u32, (y * ppp) as u32);
+        [p[0], p[1], p[2]]
+    };
+    let found = (0..720).step_by(2).any(|y| px(600.0, y as f32) == [0, 0, 0]);
+    assert!(found, "the page's black bar is drawn");
+    assert_eq!(
+        h.state().app.pdf_status().unwrap(),
+        format!("Page 1 of 3    {}% (fit width)", (t.shown_zoom * 100.0).round())
+    );
+
+    // Page Down scrolls by most of a screen; End shows the last page; Home the first.
+    press(&mut h, Modifiers::NONE, Key::PageDown);
+    let t = pdf_tab(&h);
+    assert!(t.page > 0 || t.frac > 0.3, "{t:?}");
+    press(&mut h, CMD, Key::End);
+    assert_eq!(pdf_tab(&h).current, 2);
+    assert!(wait(&mut h, 10, |g| g.pdf_rendered(bid).contains(&2)), "last page rendered");
+    press(&mut h, CMD, Key::Home);
+    assert_eq!((pdf_tab(&h).page, pdf_tab(&h).frac), (0, 0.0));
+    // Right goes to the next page; Down scrolls a little.
+    press(&mut h, Modifiers::NONE, Key::ArrowRight);
+    assert_eq!((pdf_tab(&h).page, pdf_tab(&h).frac), (1, 0.0));
+    press(&mut h, Modifiers::NONE, Key::ArrowDown);
+    assert!(pdf_tab(&h).frac > 0.0);
+    // Typing does nothing to it (Space pages down).
+    typ(&mut h, "x");
+    assert!(h.state().app.buf().unwrap().lines == vec![String::new()]);
+
+    // Go to Line asks for a page.
+    h.state_mut().app.run(Command::GotoLine);
+    steps(&mut h, 2);
+    match &h.state().app.modal {
+        Some(Modal::Palette(p)) => assert_eq!(p.title, "Go to page (1–3)"),
+        _ => panic!("no palette"),
+    }
+    typ(&mut h, "3");
+    press(&mut h, Modifiers::NONE, Key::Enter);
+    let t = pdf_tab(&h);
+    assert!(t.page == 2 || t.current == 2, "{t:?}");
+    assert!(h.state().app.pdf_status().unwrap().starts_with("Page 3 of 3"));
+
+    // Zoom in and out step from what's shown; Reset Zoom fits the width again.
+    let fit = pdf_tab(&h).shown_zoom;
+    h.state_mut().app.run(Command::ZoomIn);
+    steps(&mut h, 2);
+    let z = pdf_tab(&h).zoom.unwrap();
+    assert!((z - fit * 1.25).abs() < 1e-3, "{z} vs {fit}");
+    assert_eq!(pdf_tab(&h).shown_zoom, z);
+    assert!(h.state().app.pdf_status().unwrap().ends_with('%'));
+    let font = h.state().app.font_size;
+    h.state_mut().app.run(Command::ZoomOut);
+    h.state_mut().app.run(Command::ZoomOut);
+    steps(&mut h, 2);
+    assert!(pdf_tab(&h).zoom.unwrap() < fit);
+    assert_eq!(h.state().app.font_size, font, "the editor's font isn't zoomed");
+    shot(&mut h, "pdf_zoomed_out");
+    h.state_mut().app.run(Command::ZoomReset);
+    steps(&mut h, 2);
+    assert_eq!(pdf_tab(&h).zoom, None);
+    assert_eq!(pdf_tab(&h).shown_zoom, fit);
+
+    // Opening it again goes to its tab.
+    h.state_mut().app.open_file(&d.join("a.txt"), true);
+    steps(&mut h, 2);
+    let n = h.state().app.buffers.len();
+    h.state_mut().app.open_file(&d.join("doc.pdf"), true);
+    assert_eq!(h.state().app.buffers.len(), n);
+    assert_eq!(h.state().app.buf().unwrap().id, bid);
+    // The tab menu's file commands use its file.
+    assert_eq!(h.state().app.tab_file(), Some(d.join("doc.pdf")));
+    // Close it: its document goes; Reopen Closed brings it back as a PDF tab.
+    steps(&mut h, 2);
+    assert!(h.state().pdf_open(bid));
+    h.state_mut().app.run(Command::CloseBuffer);
+    steps(&mut h, 2);
+    assert!(!h.state().pdf_open(bid));
+    h.state_mut().app.run(Command::ReopenClosed);
+    steps(&mut h, 2);
+    assert!(h.state().app.buf().unwrap().pdf.is_some());
+}
+
+/// A PDF tab is kept in the session at its page and zoom; it reads the file again when it
+/// changes on disk; a broken file says why it can't be shown.
+#[test]
+fn pdf_tab_session_reload_and_errors() {
+    let d = project("pdfsess", &[]);
+    let f = d.join("doc.pdf");
+    std::fs::write(&f, crate::pdf::test_pdf::make(&["One", "Two", "Three"])).unwrap();
+    let proj = || crate::project::Project::from_folders(vec![d.clone()]);
+    let mut h = project_harness(proj(), test_config(&d));
+    let i = h.state_mut().app.open_file(&f, true).unwrap();
+    let bid = h.state().app.buffers[i].id;
+    assert!(wait(&mut h, 10, |g| g.pdf_rendered(bid).contains(&0)));
+    h.state_mut().app.pdf_goto_page(3);
+    steps(&mut h, 2);
+    h.state_mut().app.run(crate::commands::Command::ZoomIn);
+    steps(&mut h, 2);
+    let (page, zoom) = (pdf_tab(&h).page, pdf_tab(&h).zoom);
+    assert!(page > 0 && zoom.is_some());
+    h.state_mut().app.save_workspace();
+    let mut h2 = project_harness(proj(), test_config(&d));
+    h2.state_mut().app.restore_workspace();
+    let bid2 = h2.state().app.buf().unwrap().id;
+    assert!(wait(&mut h2, 10, |g| !g.pdf_rendered(bid2).is_empty()));
+    steps(&mut h2, 2);
+    let t = pdf_tab(&h2);
+    assert_eq!((t.path.as_path(), t.page, t.zoom), (f.as_path(), page, zoom));
+
+    // Another program rewrites it with one page: the tab follows.
+    std::thread::sleep(Duration::from_millis(20));
+    std::fs::write(&f, crate::pdf::test_pdf::make(&["Only"])).unwrap();
+    assert!(
+        wait(&mut h2, 10, |g| g.app.buf().unwrap().pdf.as_ref().unwrap().pages == 1),
+        "reloaded"
+    );
+    assert!(wait(&mut h2, 10, |g| g.pdf_rendered(bid2) == vec![0]));
+
+    // Not a PDF after all: the tab says so.
+    let bad = d.join("bad.pdf");
+    std::fs::write(&bad, "not a pdf").unwrap();
+    h2.state_mut().app.open_file(&bad, true);
+    steps(&mut h2, 2);
+    let end = Instant::now() + Duration::from_secs(10);
+    while !painted_text(&h2).contains("Can't show bad.pdf: it isn't a valid PDF") {
+        assert!(Instant::now() < end, "error shown");
+        steps(&mut h2, 1);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    shot(&mut h2, "pdf_error");
+}
+
+/// A link to a PDF in a Markdown preview opens the PDF in a tab.
+#[test]
+fn markdown_links_open_pdfs_in_a_tab() {
+    use crate::commands::Command;
+    use egui_kittest::kittest::Queryable;
+    let d = project("mdpdf", &[("README.md", "# Docs\n\nRead [the paper](paper.pdf).\n")]);
+    std::fs::write(d.join("paper.pdf"), crate::pdf::test_pdf::make(&["Paper"])).unwrap();
+    let mut h = harness(&d);
+    h.state_mut().app.open_file(&d.join("README.md"), true);
+    steps(&mut h, 2);
+    h.state_mut().app.run(Command::MarkdownPreview);
+    steps(&mut h, 3);
+    h.get_by_label("the paper").click();
+    steps(&mut h, 3);
+    let t = pdf_tab(&h);
+    assert_eq!(t.path, d.join("paper.pdf"));
+}

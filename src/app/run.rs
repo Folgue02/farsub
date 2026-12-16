@@ -24,6 +24,10 @@ impl App {
         if needs_buffer(cmd) && self.buf().is_none() {
             return;
         }
+        // A PDF tab: arrows and Page Up/Down scroll, the zoom commands zoom the page.
+        if self.buf().is_some_and(|b| b.pdf.is_some()) && self.pdf_command(cmd) {
+            return;
+        }
         // A terminal or pomodoro tab has no text: file and editing commands do nothing there.
         if self.buf().is_some_and(|b| b.is_view()) && !works_in_terminal_tab(cmd) {
             return;

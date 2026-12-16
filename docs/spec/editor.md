@@ -166,7 +166,7 @@
   byte for byte. A byte-order mark wins (UTF-8, UTF-16 LE/BE; the BOM is kept); valid UTF-8
   is UTF-8; anything else is guessed with `chardetng` (Firefox's detector: Windows-1252 /
   Latin-1, Shift_JIS, GBK, KOI8-R…). A NUL byte without a UTF-16 BOM means binary (not
-  opened). A file that isn't plain UTF-8 says so when opened and shows its encoding in the
+  opened; PDFs open in a [PDF tab](pdf.md)). A file that isn't plain UTF-8 says so when opened and shows its encoding in the
   status bar (click it, or "File: Convert to UTF-8", to save it as UTF-8 from then on).
   Text the encoding can't hold is never written as substitutes: Save refuses, naming the
   characters, and the file is left alone. Hot exit restores unsaved edits with the file's
