@@ -71,6 +71,21 @@ impl App {
             }
             return true;
         }
+        if self.focus == Focus::PdfPage {
+            if self.input_key(k) {
+                return true;
+            }
+            match k.code {
+                KeyCode::Enter => self.pdf_page_accept(),
+                KeyCode::Esc => self.focus = Focus::Editor,
+                _ => {
+                    if let Some(cmd) = self.keymap.lookup(k, Ctx::Global) {
+                        self.run(cmd);
+                    }
+                }
+            }
+            return true;
+        }
         if k.code == KeyCode::Esc
             && self.find.open
             && self.focus == Focus::Editor
@@ -306,6 +321,7 @@ impl App {
                 let f = self.find.field;
                 Some(self.find.field_mut(f))
             }
+            None if self.focus == Focus::PdfPage => Some(&mut self.pdf_page_input),
             None => None,
         }
     }
@@ -376,6 +392,7 @@ impl App {
             None => {
                 (self.focus == Focus::Console && self.console_shown())
                     || (self.focus == Focus::Find && self.find.open)
+                    || self.focus == Focus::PdfPage
             }
         }
     }

@@ -52,6 +52,11 @@ impl App {
             self.open_palette(Mode::Line);
             return true;
         }
+        if matches!(cmd, GotoSymbol) && self.buf().is_some_and(|b| b.pdf.is_some()) {
+            self.focus = Focus::Editor;
+            self.open_palette(Mode::Symbols);
+            return true;
+        }
         let Some(p) = self.focused_pdf() else {
             return false;
         };
@@ -72,6 +77,20 @@ impl App {
                 p.zoom = Some((z * f).clamp(PDF_ZOOM_MIN, PDF_ZOOM_MAX));
                 return true;
             }
+            Copy | Cut => {
+                p.copy = true;
+                return true;
+            }
+            SelectAll => {
+                p.select_all = true;
+                return true;
+            }
+            // Where the last link, outline entry or typed page left from; with none, the
+            // jumps between files.
+            JumpBack => match p.back.pop() {
+                Some((page, frac)) => PdfMove::Place(page, frac),
+                None => return false,
+            },
             // Back to fitting the pane's width.
             ZoomReset => {
                 p.zoom = None;
@@ -97,8 +116,97 @@ impl App {
         let Some(p) = self.buf_mut().and_then(|b| b.pdf.as_mut()) else {
             return false;
         };
-        p.moves.push(PdfMove::Page(n.saturating_sub(1)));
+        p.jump(PdfMove::Page(n.saturating_sub(1)));
         true
+    }
+
+    /// Next / previous page (the bar's arrows): not a jump.
+    pub(crate) fn pdf_step_page(&mut self, n: usize) {
+        if let Some(p) = self.buf_mut().and_then(|b| b.pdf.as_mut()) {
+            p.moves.push(PdfMove::Page(n.saturating_sub(1)));
+        }
+    }
+
+    /// Follow a link to a place in the PDF tab (Jump Back returns).
+    pub(crate) fn pdf_follow(&mut self, page: usize, y: Option<f32>) {
+        if let Some(p) = self.buf_mut().and_then(|b| b.pdf.as_mut()) {
+            p.jumped = None;
+            p.jump(PdfMove::Dest(page, y));
+        }
+    }
+
+    /// Click on the page number at the bottom of a PDF tab: edit it (Enter goes there,
+    /// Esc leaves it).
+    pub fn pdf_page_focus(&mut self) {
+        let Some(n) = self
+            .buf()
+            .and_then(|b| b.pdf.as_ref())
+            .map(|p| p.current + 1)
+        else {
+            return;
+        };
+        self.pdf_page_input = LineEdit::new(&n.to_string());
+        self.pdf_page_input.command(Command::SelectAll);
+        self.focus = Focus::PdfPage;
+    }
+
+    pub(super) fn pdf_page_accept(&mut self) {
+        self.focus = Focus::Editor;
+        if let Ok(n) = self.pdf_page_input.text().trim().parse::<usize>() {
+            self.pdf_goto_page(n.max(1));
+        }
+    }
+
+    /// The page box keeps the focus only while its PDF tab is current.
+    pub fn pdf_check_focus(&mut self) {
+        if self.focus == Focus::PdfPage
+            && (self.modal.is_some() || !self.buf().is_some_and(|b| b.pdf.is_some()))
+        {
+            self.focus = Focus::Editor;
+        }
+    }
+
+    /// Go to Symbol in a PDF tab: its outline, else its pages; the entry for what the view
+    /// shows is selected.
+    pub(super) fn pdf_symbols(&self) -> Option<(Vec<Item>, Option<usize>)> {
+        let p = self.buf()?.pdf.as_ref()?;
+        let mut items: Vec<Item> = (p.outline.iter())
+            .map(|o| Item {
+                icon: None,
+                label: format!("{}{}", "  ".repeat(o.depth), o.title),
+                detail: format!("page {}", o.page + 1),
+                action: Action::PdfDest(o.page, o.y),
+            })
+            .collect();
+        if items.is_empty() {
+            items = (0..p.pages)
+                .map(|i| Item {
+                    icon: None,
+                    label: format!("Page {}", i + 1),
+                    detail: String::new(),
+                    action: Action::PdfDest(i, None),
+                })
+                .collect();
+        }
+        // The entry just jumped to (the view hasn't moved since), else the last one at or
+        // above the line being read.
+        let jumped = p.jumped.map(|(i, _)| i).filter(|&i| i < items.len());
+        let here = (p.read_page, p.read_y);
+        let sel = jumped.or_else(|| {
+            (items.iter()).rposition(|it| match it.action {
+                Action::PdfDest(pg, y) => (pg, y.unwrap_or(0.0)) <= here,
+                _ => false,
+            })
+        });
+        Some((items, sel))
+    }
+
+    /// Text copied in a PDF tab: onto the clipboard (and FarSub's own, for pasting).
+    pub fn copy_text(&mut self, t: String) {
+        self.clip = t.clone();
+        self.clip_line = false;
+        self.clip_parts = None;
+        self.pending_copy = Some(t);
     }
 
     /// The status bar's text for a PDF tab: "Page 3 of 12" and the zoom.

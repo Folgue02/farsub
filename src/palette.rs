@@ -49,6 +49,8 @@ pub enum Action {
     Open(PathBuf, Option<Pos>),
     Command(Command),
     Goto(Pos),
+    /// A place in the PDF tab: page, and points down it (Go to Symbol in a PDF).
+    PdfDest(usize, Option<f32>),
     Buffer(usize),
     Theme(String),
     Font(String),
@@ -259,6 +261,18 @@ impl Palette {
         ranked.sort_by_key(|r| std::cmp::Reverse(r.0));
         ranked.truncate(MAX_SHOWN);
         self.shown = ranked.into_iter().map(|(_, i, idx)| (i, idx)).collect();
+    }
+
+    /// Select item `i` (an index into `items`) while nothing is typed: Go to Symbol
+    /// opens on the symbol the cursor is in.
+    pub fn preselect(&mut self, i: usize) {
+        if !self.needle().is_empty() {
+            return;
+        }
+        if let Some(at) = self.shown.iter().position(|(k, _)| *k == i) {
+            self.sel = at;
+            self.follow = true;
+        }
     }
 
     pub fn selected(&self) -> Option<&Item> {

@@ -24,7 +24,7 @@ items = ["goto_file", "goto_symbol", "goto_workspace_symbol", "goto_line", "swit
 
 [[menu]]
 title = "Sidebar"
-items = ["focus_sidebar", "reveal_in_sidebar", "-", "sidebar_new_file", "sidebar_new_folder", "sidebar_rename", "sidebar_duplicate", "-", "sidebar_copy", "sidebar_cut", "sidebar_paste", "sidebar_copy_path", "-", "sidebar_delete", "-", "toggle_hidden", "refresh_sidebar"]
+items = ["focus_sidebar", "reveal_in_sidebar", "-", "sidebar_new", "sidebar_rename", "sidebar_duplicate", "-", "sidebar_copy", "sidebar_cut", "sidebar_paste", "sidebar_copy_path", "-", "sidebar_delete", "-", "toggle_hidden", "refresh_sidebar"]
 
 [[menu]]
 title = "View"
@@ -48,7 +48,7 @@ items = ["show_keymap", "show_commands", "-", "show_licenses"]
 items = ["cut", "copy", "paste", "-", "select_all", "-", "goto_definition", "find_references", "code_actions", "rename", "hover", "format", "-", "toggle_comment", "-", "copy_file_path", "reveal_in_sidebar", "reveal_in_file_manager", "open_project_in_new_window"]
 
 [context.sidebar]
-items = ["sidebar_new_file", "sidebar_new_folder", "-", "sidebar_rename", "sidebar_duplicate", "-", "sidebar_copy", "sidebar_cut", "sidebar_paste", "sidebar_copy_path", "-", "open_terminal_here", "reveal_in_file_manager", "open_project_in_new_window", "-", "sidebar_delete", "-", "remove_folder"]
+items = ["sidebar_new", "-", "sidebar_rename", "sidebar_duplicate", "-", "sidebar_copy", "sidebar_cut", "sidebar_paste", "sidebar_copy_path", "-", "open_terminal_here", "reveal_in_file_manager", "open_project_in_new_window", "-", "sidebar_delete", "-", "remove_folder"]
 
 [context.tab]
 items = ["close_buffer", "close_other_tabs", "close_tabs_to_right", "-", "pin_tab", "unpin_tab", "move_terminal_to_panel", "-", "copy_file_path", "reveal_in_sidebar", "reveal_in_file_manager", "open_project_in_new_window", "-", "set_syntax"]

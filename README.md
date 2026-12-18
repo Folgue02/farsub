@@ -136,7 +136,7 @@ context = "editor"
 ```
 
 Command ids are the snake_case names shown in the keymap viewer (`goto_file`,
-`toggle_comment`, `sidebar_new_file`, `manage_servers`, …).
+`toggle_comment`, `sidebar_new`, `manage_servers`, …).
 
 ## Palettes
 

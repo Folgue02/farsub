@@ -431,15 +431,11 @@ command = "sidebar_mark"
 context = "sidebar"
 [[keys]]
 keys = "A"
-command = "sidebar_new_file"
+command = "sidebar_new"
 context = "sidebar"
 [[keys]]
 keys = "Cmd+N"
-command = "sidebar_new_file"
-context = "sidebar"
-[[keys]]
-keys = "Shift+A"
-command = "sidebar_new_folder"
+command = "sidebar_new"
 context = "sidebar"
 [[keys]]
 keys = "R"

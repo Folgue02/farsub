@@ -118,6 +118,33 @@ pub fn center(b: &mut Buffer, page: usize) {
 }
 
 /// Fallback "Goto Symbol" when no language server is available: keyword-based scan.
+/// The symbol the cursor is in, as an index into `items` (`Action::Goto` each, at the
+/// symbol's start): the innermost of those whose range (`ranges`, from the language
+/// server, by item) holds the cursor, else the one that ended last above it; without
+/// ranges, the last one starting at or before it.
+pub(super) fn symbol_at(items: &[Item], cur: Pos, ranges: &[(Pos, Pos)]) -> Option<usize> {
+    let start = |i: usize| match items[i].action {
+        Action::Goto(p) => Some(p),
+        _ => None,
+    };
+    if ranges.len() == items.len() {
+        // Innermost: the containing range that starts last (ends first on a tie).
+        let inside = (0..items.len()).filter(|&i| ranges[i].0 <= cur && cur <= ranges[i].1);
+        if let Some(i) = inside.max_by(|&a, &b| {
+            ranges[a].0.cmp(&ranges[b].0).then(ranges[b].1.cmp(&ranges[a].1))
+        }) {
+            return Some(i);
+        }
+        // Between symbols: the one that ended last above it (the outermost on a tie).
+        return (0..items.len()).filter(|&i| ranges[i].1 <= cur).max_by(|&a, &b| {
+            ranges[a].1.cmp(&ranges[b].1).then(ranges[b].0.cmp(&ranges[a].0))
+        });
+    }
+    (0..items.len())
+        .filter(|&i| start(i).is_some_and(|p| p <= cur))
+        .max_by_key(|&i| (start(i), i))
+}
+
 pub(super) fn heuristic_symbols(b: &Buffer) -> Vec<Item> {
     const PREFIXES: &[&str] = &[
         "pub(crate) ",
@@ -425,5 +452,40 @@ pub(super) fn complete_path(base: &Path, input: &str) -> String {
             }
             format!("{dir_part}{}", &first[..common])
         }
+    }
+}
+
+#[cfg(test)]
+mod symbol_at_tests {
+    use super::*;
+
+    fn item(l: usize) -> Item {
+        Item {
+            icon: None,
+            label: l.to_string(),
+            detail: String::new(),
+            action: Action::Goto(Pos::new(l, 0)),
+        }
+    }
+
+    #[test]
+    fn innermost_symbol_holding_the_cursor() {
+        // impl at 0..=20 holding fns at 2..=5 and 8..=12; a fn at 22..=25.
+        let items = vec![item(0), item(2), item(8), item(22)];
+        let ranges = vec![
+            (Pos::new(0, 0), Pos::new(20, 1)),
+            (Pos::new(2, 0), Pos::new(5, 1)),
+            (Pos::new(8, 0), Pos::new(12, 1)),
+            (Pos::new(22, 0), Pos::new(25, 1)),
+        ];
+        assert_eq!(symbol_at(&items, Pos::new(3, 4), &ranges), Some(1));
+        // Between the two fns, inside the impl: the impl, not the fn above.
+        assert_eq!(symbol_at(&items, Pos::new(6, 0), &ranges), Some(0));
+        assert_eq!(symbol_at(&items, Pos::new(24, 0), &ranges), Some(3));
+        // Between top-level symbols: the one above.
+        assert_eq!(symbol_at(&items, Pos::new(21, 0), &ranges), Some(0));
+        // Without ranges: the last one starting at or before the cursor.
+        assert_eq!(symbol_at(&items, Pos::new(6, 0), &[]), Some(1));
+        assert_eq!(symbol_at(&[item(5)], Pos::new(1, 0), &[]), None);
     }
 }

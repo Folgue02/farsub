@@ -230,9 +230,9 @@ fn sidebar_file_operations_by_keyboard() {
     typ(&mut h, "D");
     assert!(d.join("src/main copy.rs").is_file());
 
-    // Shift+A → new folder.
-    typ(&mut h, "A");
-    typ(&mut h, "assets/img");
+    // `a` with a name ending in / → new folder.
+    typ(&mut h, "a");
+    typ(&mut h, "assets/img/");
     press(&mut h, Modifiers::NONE, Key::Enter);
     assert!(d.join("src/assets/img").is_dir());
 
@@ -791,8 +791,8 @@ fn keymap_viewer_search_and_run() {
     // Every bound command and the sidebar keys are listed.
     let all = crate::app::keymap_rows(&h.state().app.keymap, "");
     assert!(all.iter().any(|r| r.section.starts_with("Sidebar")
-        && r.desc.contains("New Folder")
-        && r.keys.contains("Shift+A")));
+        && r.desc.contains("New…")
+        && r.keys.contains("A")));
     assert!(all.iter().any(|r| r.desc.contains("Goto Anything")));
     shot(&mut h, "keymap");
     typ(&mut h, "duplicate line");
@@ -1938,13 +1938,13 @@ fn context_menus_by_mouse_and_keyboard() {
     h.state_mut().app.context_menu = None;
     assert_eq!(h.state().app.buffers.len(), 1);
     assert_eq!(h.state().app.buf().unwrap().name(), cur_name);
-    // Sidebar: right-click selects the row and opens the sidebar menu; "New File…" runs.
+    // Sidebar: right-click selects the row and opens the sidebar menu; "New…" runs.
     let row_y = 26.0 + 32.0 + 1.0 * 24.0 + 12.0; // row 1 = "src"
     right_click(&mut h, egui::Pos2::new(60.0, row_y));
     assert_eq!(h.state().app.tree.selected().unwrap().name, "src");
     let labels = context_labels(&h);
     assert!(
-        labels.iter().any(|l| l == "New File…")
+        labels.iter().any(|l| l == "New…")
             && labels
                 .iter()
                 .any(|l| l.starts_with("Reveal in") || l == "Open Containing Folder"),
@@ -6858,4 +6858,414 @@ fn sidebar_shows_language_logos() {
     h.state_mut().app.apply_theme("GitHub");
     steps(&mut h, 3);
     shot(&mut h, "logos_light");
+}
+
+/// The selected palette row's label.
+fn palette_selected(h: &Harness<'static, Gui>) -> Option<String> {
+    match &h.state().app.modal {
+        Some(Modal::Palette(p)) => p.selected().map(|i| i.label.clone()),
+        _ => None,
+    }
+}
+
+/// Go to Symbol in a PDF lists its outline (indented by depth) and goes to an entry;
+/// opening it again selects the entry for what's shown. A PDF without an outline lists
+/// its pages.
+#[test]
+fn pdf_outline_in_go_to_symbol() {
+    use crate::commands::Command;
+    let d = project("pdfoutline", &[]);
+    std::fs::write(
+        d.join("book.pdf"),
+        crate::pdf::test_pdf::make_outlined(
+            &["Intro", "Middle", "The End"],
+            &[("Intro", 0, 0), ("Part", 1, 0), ("Detail", 1, 1), ("End", 2, 0)],
+        ),
+    )
+    .unwrap();
+    std::fs::write(d.join("plain.pdf"), crate::pdf::test_pdf::make(&["a", "b"])).unwrap();
+    let mut h = harness(&d);
+    let i = h.state_mut().app.open_file(&d.join("book.pdf"), true).unwrap();
+    let bid = h.state().app.buffers[i].id;
+    assert!(wait(&mut h, 10, |g| g.pdf_rendered(bid).contains(&0)));
+    press(&mut h, CMD, Key::R);
+    match &h.state().app.modal {
+        Some(Modal::Palette(p)) => assert_eq!(p.title, "Outline"),
+        _ => panic!("no palette"),
+    }
+    assert_eq!(palette_labels(&h, ""), vec!["Intro", "Part", "  Detail", "End"]);
+    assert_eq!(palette_selected(&h).as_deref(), Some("Intro"));
+    typ(&mut h, "End");
+    press(&mut h, Modifiers::NONE, Key::Enter);
+    assert!(h.state().app.modal.is_none());
+    let t = pdf_tab(&h);
+    assert!(t.page == 2 || t.current == 2, "{t:?}");
+    // Again: "End" is what's shown.
+    press(&mut h, CMD, Key::R);
+    assert_eq!(palette_selected(&h).as_deref(), Some("End"));
+    press(&mut h, Modifiers::NONE, Key::Escape);
+    // Part's page, scrolled a little: still Part (Detail starts at the same place).
+    h.state_mut().app.pdf_goto_page(2);
+    steps(&mut h, 2);
+    h.state_mut().app.run(Command::GotoSymbol);
+    steps(&mut h, 2);
+    assert_eq!(palette_selected(&h).as_deref(), Some("  Detail"));
+    press(&mut h, Modifiers::NONE, Key::Escape);
+    // Jumping to Part (where Detail starts too): Part stays selected until scrolling.
+    h.state_mut().app.run(Command::GotoSymbol);
+    steps(&mut h, 2);
+    typ(&mut h, "Part");
+    press(&mut h, Modifiers::NONE, Key::Enter);
+    h.state_mut().app.run(Command::GotoSymbol);
+    steps(&mut h, 2);
+    assert_eq!(palette_selected(&h).as_deref(), Some("Part"));
+    press(&mut h, Modifiers::NONE, Key::Escape);
+    press(&mut h, Modifiers::NONE, Key::ArrowDown);
+    h.state_mut().app.run(Command::GotoSymbol);
+    steps(&mut h, 2);
+    assert_eq!(palette_selected(&h).as_deref(), Some("  Detail"));
+    press(&mut h, Modifiers::NONE, Key::Escape);
+
+    // No outline: the pages.
+    let j = h.state_mut().app.open_file(&d.join("plain.pdf"), true).unwrap();
+    let bid2 = h.state().app.buffers[j].id;
+    assert!(wait(&mut h, 10, |g| g.pdf_rendered(bid2).contains(&0)));
+    press(&mut h, CMD, Key::R);
+    match &h.state().app.modal {
+        Some(Modal::Palette(p)) => assert!(p.title.starts_with("Pages"), "{}", p.title),
+        _ => panic!("no palette"),
+    }
+    assert_eq!(palette_labels(&h, ""), vec!["Page 1", "Page 2"]);
+    typ(&mut h, "2");
+    press(&mut h, Modifiers::NONE, Key::Enter);
+    assert_eq!(pdf_tab(&h).current, 1);
+}
+
+/// The bar at the bottom of a PDF tab: the page number takes a number (Enter goes there,
+/// Esc leaves it), the arrows go page by page, and the zoom buttons zoom.
+#[test]
+fn pdf_page_bar() {
+    use egui_kittest::kittest::Queryable;
+    let d = project("pdfbar", &[]);
+    std::fs::write(d.join("doc.pdf"), crate::pdf::test_pdf::make(&["1", "2", "3", "4"])).unwrap();
+    let mut h = harness(&d);
+    let i = h.state_mut().app.open_file(&d.join("doc.pdf"), true).unwrap();
+    let bid = h.state().app.buffers[i].id;
+    assert!(wait(&mut h, 10, |g| g.pdf_rendered(bid).contains(&0)));
+    steps(&mut h, 2);
+    assert!(painted_text(&h).contains("/ 4"));
+    shot(&mut h, "pdf_bar");
+    h.get_by_label("Page number").click();
+    steps(&mut h, 2);
+    assert_eq!(h.state().app.focus, Focus::PdfPage);
+    assert_eq!(h.state().app.pdf_page_input.text(), "1");
+    // Typing replaces it (it's selected); Enter goes there.
+    typ(&mut h, "3");
+    shot(&mut h, "pdf_bar_typing");
+    press(&mut h, Modifiers::NONE, Key::Enter);
+    assert_eq!(h.state().app.focus, Focus::Editor);
+    assert_eq!(pdf_tab(&h).current, 2);
+    // Esc leaves it without going anywhere.
+    h.get_by_label("Page number").click();
+    steps(&mut h, 2);
+    typ(&mut h, "1");
+    press(&mut h, Modifiers::NONE, Key::Escape);
+    assert_eq!(h.state().app.focus, Focus::Editor);
+    assert_eq!(pdf_tab(&h).current, 2);
+    // Arrows.
+    h.get_by_label("Next page").click();
+    steps(&mut h, 3);
+    assert_eq!(pdf_tab(&h).current, 3);
+    h.get_by_label("Previous page").click();
+    steps(&mut h, 3);
+    assert_eq!(pdf_tab(&h).current, 2);
+    // Zoom.
+    let fit = pdf_tab(&h).shown_zoom;
+    h.get_by_label("Zoom in").click();
+    steps(&mut h, 3);
+    assert!(pdf_tab(&h).shown_zoom > fit);
+    h.get_by_label("Fit the width (View: Reset Zoom)").click();
+    steps(&mut h, 3);
+    assert_eq!(pdf_tab(&h).zoom, None);
+    // Another tab while editing it: the focus goes back to the editor.
+    std::fs::write(d.join("a.txt"), "a\n").unwrap();
+    h.get_by_label("Page number").click();
+    steps(&mut h, 2);
+    h.state_mut().app.open_file(&d.join("a.txt"), true);
+    steps(&mut h, 2);
+    assert_eq!(h.state().app.focus, Focus::Editor);
+}
+
+/// Text in a PDF is selected by dragging across it, a word by double-clicking, all of it
+/// with Select All; Copy puts it on the clipboard.
+#[test]
+fn pdf_text_selection_and_copy() {
+    use crate::commands::Command;
+    let d = project("pdfsel", &[]);
+    std::fs::write(
+        d.join("doc.pdf"),
+        crate::pdf::test_pdf::make(&["Hello brave world", "Second page"]),
+    )
+    .unwrap();
+    let mut h = harness(&d);
+    let i = h.state_mut().app.open_file(&d.join("doc.pdf"), true).unwrap();
+    let bid = h.state().app.buffers[i].id;
+    assert!(wait(&mut h, 10, |g| g.pdf_text_pages(bid).contains(&0)));
+    steps(&mut h, 2);
+    // Drag from the middle of "H" to the middle of the "v" of "brave": "Hello bra".
+    let at = |h: &Harness<'static, Gui>, n| h.state().pdf_char_center(bid, 0, n).unwrap();
+    let (from, to) = (at(&h, 0), at(&h, 9));
+    drag(&mut h, from - egui::vec2(3.0, 0.0), to - egui::vec2(1.0, 0.0));
+    assert_eq!(h.state().pdf_selection(bid), Some(((0, 0), (0, 9))));
+    shot(&mut h, "pdf_selection");
+    h.state_mut().app.run(Command::Copy);
+    steps(&mut h, 2);
+    assert_eq!(h.state().app.clip, "Hello bra");
+    let w = at(&h, 8);
+    h.event(Event::PointerMoved(w));
+    steps(&mut h, 1);
+    // Both clicks in one frame: the harness's frames are long for a double-click.
+    for _ in 0..2 {
+        h.input_mut().events.push(Event::PointerButton {
+            pos: w,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: Modifiers::NONE,
+        });
+        h.input_mut().events.push(Event::PointerButton {
+            pos: w,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: Modifiers::NONE,
+        });
+    }
+    steps(&mut h, 1);
+    assert_eq!(h.state().pdf_selection(bid), Some(((0, 6), (0, 11))));
+    h.state_mut().app.run(Command::Copy);
+    steps(&mut h, 2);
+    assert_eq!(h.state().app.clip, "brave");
+    // Three clicks: the line.
+    for _ in 0..3 {
+        h.input_mut().events.push(Event::PointerButton {
+            pos: w,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: Modifiers::NONE,
+        });
+        h.input_mut().events.push(Event::PointerButton {
+            pos: w,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: Modifiers::NONE,
+        });
+    }
+    steps(&mut h, 2);
+    assert_eq!(h.state().pdf_selection(bid), Some(((0, 0), (0, 17))));
+    // A click clears it.
+    h.event(Event::PointerMoved(from));
+    h.event(Event::PointerButton {
+        pos: from,
+        button: egui::PointerButton::Primary,
+        pressed: true,
+        modifiers: Modifiers::NONE,
+    });
+    h.event(Event::PointerButton {
+        pos: from,
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: Modifiers::NONE,
+    });
+    steps(&mut h, 2);
+    assert_eq!(h.state().pdf_selection(bid), None);
+    // Double-click: the word.
+    // Select All: every page (the second one's text is read for it).
+    h.state_mut().app.run(Command::SelectAll);
+    steps(&mut h, 2);
+    h.state_mut().app.run(Command::Copy);
+    assert!(wait(&mut h, 10, |g| g.app.clip == "Hello brave world\n\nSecond page"));
+}
+
+/// Go to Symbol in a file opens on the symbol the cursor is in (the last one starting at
+/// or before it); typing filters from the top as before.
+#[test]
+fn go_to_symbol_selects_the_current_symbol() {
+    let d = project(
+        "symsel",
+        &[(
+            "a.rs",
+            "fn first() {\n    1;\n}\n\nfn second() {\n    2;\n    3;\n}\n\nfn third() {}\n",
+        )],
+    );
+    let mut h = harness(&d);
+    h.state_mut().app.open_file(&d.join("a.rs"), true);
+    steps(&mut h, 2);
+    h.state_mut().app.buf_mut().unwrap().goto(Pos::new(6, 4));
+    press(&mut h, CMD, Key::R);
+    let labels = palette_labels(&h, "");
+    assert!(labels.iter().any(|l| l.contains("third")), "{labels:?}");
+    assert!(palette_selected(&h).unwrap().contains("second"));
+    // The cursor stays where it was.
+    assert_eq!(h.state().app.buf().unwrap().cursor, Pos::new(6, 4));
+    press(&mut h, Modifiers::NONE, Key::Escape);
+    // Before every symbol: the first row.
+    h.state_mut().app.buf_mut().unwrap().goto(Pos::new(0, 0));
+    press(&mut h, CMD, Key::R);
+    assert!(palette_selected(&h).unwrap().contains("first"));
+    typ(&mut h, "thi");
+    assert!(palette_selected(&h).unwrap().contains("third"));
+}
+
+/// Sidebar: New makes a file, or a folder when the name ends in `/`; missing folders on
+/// the way are made too. The old New File / New Folder ids still name it.
+#[test]
+fn sidebar_new_makes_files_and_folders() {
+    use crate::commands::Command;
+    let d = project("sidenew", &[("src/a.rs", "")]);
+    let mut h = harness(&d);
+    h.state_mut().app.run(Command::FocusSidebar);
+    steps(&mut h, 2);
+    // A file at the project's top (A in the sidebar).
+    typ(&mut h, "a");
+    match &h.state().app.modal {
+        Some(Modal::Prompt(p)) => assert!(p.title.starts_with("New in ./"), "{}", p.title),
+        _ => panic!("no prompt"),
+    }
+    typ(&mut h, "notes.txt");
+    press(&mut h, Modifiers::NONE, Key::Enter);
+    assert!(d.join("notes.txt").is_file());
+    assert_eq!(h.state().app.buf().unwrap().name(), "notes.txt", "opened");
+    // A folder, with a missing parent.
+    h.state_mut().app.run(Command::FocusSidebar);
+    steps(&mut h, 2);
+    h.state_mut().app.run(Command::SidebarNew);
+    steps(&mut h, 2);
+    typ(&mut h, "docs/img/");
+    press(&mut h, Modifiers::NONE, Key::Enter);
+    assert!(d.join("docs/img").is_dir());
+    assert!(h.state().app.modal.is_none());
+    // The new folder is selected: the next one goes in it. A file in new folders.
+    h.state_mut().app.run(Command::SidebarNew);
+    steps(&mut h, 2);
+    match &h.state().app.modal {
+        Some(Modal::Prompt(p)) => assert!(p.title.starts_with("New in docs/img/"), "{}", p.title),
+        _ => panic!("no prompt"),
+    }
+    typ(&mut h, "lib/deep/mod.rs");
+    press(&mut h, Modifiers::NONE, Key::Enter);
+    assert!(d.join("docs/img/lib/deep/mod.rs").is_file());
+    // An existing name (a folder named like the file): says so, makes nothing.
+    h.state_mut().app.run(Command::FocusSidebar);
+    h.state_mut().app.run(Command::SidebarNew);
+    steps(&mut h, 2);
+    typ(&mut h, "mod.rs/");
+    press(&mut h, Modifiers::NONE, Key::Enter);
+    assert!(d.join("docs/img/lib/deep/mod.rs").is_file());
+    assert!(painted_text(&h).contains("mod.rs already exists"), "{}", painted_text(&h));
+    // Just a slash: nothing.
+    h.state_mut().app.run(Command::SidebarNew);
+    steps(&mut h, 2);
+    typ(&mut h, "/");
+    press(&mut h, Modifiers::NONE, Key::Enter);
+    assert!(h.state().app.modal.is_none());
+    // Old keymaps and menus.
+    for old in ["sidebar_new_file", "sidebar_new_folder"] {
+        assert_eq!(crate::commands::from_id(old), Some(Command::SidebarNew));
+    }
+    assert_eq!(crate::commands::id(Command::SidebarNew), "sidebar_new");
+}
+
+/// PDF links: one to another page jumps there (Jump Back and the mouse's back button
+/// return), a web link goes to the browser, others aren't opened; a hand and a tooltip
+/// over them.
+#[test]
+fn pdf_links_jump_and_open() {
+    use crate::commands::Command;
+    let d = project("pdflinks", &[]);
+    let links = [
+        (0, true, "#2"),
+        (0, false, "https://example.com/doc"),
+        (1, true, "file:///bin/sh"),
+    ];
+    let pdf = crate::pdf::test_pdf::make_full(&["Contents", "Middle", "Target"], &[], &links);
+    std::fs::write(d.join("doc.pdf"), pdf).unwrap();
+    let mut h = harness(&d);
+    let i = h.state_mut().app.open_file(&d.join("doc.pdf"), true).unwrap();
+    let bid = h.state().app.buffers[i].id;
+    assert!(wait(&mut h, 10, |g| g.pdf_links(bid, 0) == 2));
+    steps(&mut h, 2);
+    assert!(!h.state().app.enabled(Command::JumpBack));
+    // Hovering the bar's link: a hand, and where it goes.
+    let bar = h.state().pdf_point(bid, 0, egui::pos2(300.0, 172.0)).unwrap();
+    h.event(Event::PointerMoved(bar));
+    steps(&mut h, 3);
+    assert_eq!(h.output().platform_output.cursor_icon, egui::CursorIcon::PointingHand);
+    // (A tooltip waits for the pointer to rest.)
+    steps(&mut h, 60);
+    let tip_shown = painted_text(&h).contains("Go to page 3");
+    // Clicking it: page 3, its heading near the top.
+    click(&mut h, bar);
+    steps(&mut h, 3);
+    assert_eq!(pdf_tab(&h).page, 2, "jumped");
+    assert!(tip_shown, "tooltip: {}", painted_text(&h));
+    shot(&mut h, "pdf_link_jumped");
+    // Jump Back: the top again.
+    assert!(h.state().app.enabled(Command::JumpBack));
+    press(&mut h, Modifiers::ALT, Key::Minus);
+    steps(&mut h, 3);
+    assert_eq!((pdf_tab(&h).page, pdf_tab(&h).frac), (0, 0.0));
+    // The mouse's back button too.
+    click(&mut h, bar);
+    steps(&mut h, 3);
+    assert_eq!(pdf_tab(&h).page, 2);
+    let mid = h.state().pdf_point(bid, 2, egui::pos2(300.0, 400.0)).unwrap();
+    h.event(Event::PointerMoved(mid));
+    h.event(Event::PointerButton {
+        pos: mid,
+        button: egui::PointerButton::Extra1,
+        pressed: true,
+        modifiers: Modifiers::NONE,
+    });
+    h.event(Event::PointerButton {
+        pos: mid,
+        button: egui::PointerButton::Extra1,
+        pressed: false,
+        modifiers: Modifiers::NONE,
+    });
+    steps(&mut h, 3);
+    assert_eq!(pdf_tab(&h).page, 0);
+    // A web link: to the browser.
+    let word = h.state().pdf_point(bid, 0, egui::pos2(100.0, 75.0)).unwrap();
+    press_release(&mut h, word);
+    let opened: Vec<String> = (h.output().platform_output.commands.iter())
+        .filter_map(|c| match c {
+            egui::OutputCommand::OpenUrl(u) => Some(u.url.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(opened, vec!["https://example.com/doc".to_string()]);
+    assert_eq!(pdf_tab(&h).page, 0);
+    // A link to a file isn't opened.
+    h.state_mut().app.pdf_goto_page(2);
+    steps(&mut h, 3);
+    assert!(wait(&mut h, 10, |g| g.pdf_links(bid, 1) == 1));
+    steps(&mut h, 2);
+    let bar2 = h.state().pdf_point(bid, 1, egui::pos2(300.0, 172.0)).unwrap();
+    press_release(&mut h, bar2);
+    assert!(!h.output().platform_output.commands.iter().any(|c| matches!(c, egui::OutputCommand::OpenUrl(_))));
+    steps(&mut h, 1);
+    assert!(painted_text(&h).contains("Not opened"), "{}", painted_text(&h));
+}
+
+/// A click, its output read in the frame that handled it.
+fn press_release(h: &mut Harness<'static, Gui>, pos: egui::Pos2) {
+    h.event(Event::PointerMoved(pos));
+    for pressed in [true, false] {
+        h.event(Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+    }
+    h.step();
 }

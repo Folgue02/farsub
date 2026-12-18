@@ -103,7 +103,7 @@ impl App {
             KeyCode::Enter => return self.prompt_accept(p),
             KeyCode::Tab if p.kind.is_path() => {
                 let base = match &p.kind {
-                    PromptKind::NewFile(d) | PromptKind::NewFolder(d) => d.clone(),
+                    PromptKind::New(d) => d.clone(),
                     PromptKind::RenameMove(_, base) => base.clone(),
                     _ => self.base_dir(),
                 };
@@ -224,10 +224,24 @@ impl App {
     pub(super) fn prompt_accept(&mut self, p: Prompt) {
         let input = p.input.text().trim().to_string();
         match p.kind {
-            PromptKind::NewFile(dir) | PromptKind::NewFolder(dir) if input.is_empty() => {
-                let _ = dir;
+            PromptKind::New(_) if trim_slashes(&input).is_empty() => {}
+            // A name ending in a slash is a folder (any missing parents are made too).
+            PromptKind::New(dir) if trim_slashes(&input).len() < input.len() => {
+                let path = self.resolve(&dir, trim_slashes(&input));
+                if path.exists() {
+                    return self.msg(format!("{} already exists", self.rel(&path)));
+                }
+                match std::fs::create_dir_all(&path) {
+                    Ok(()) => {
+                        self.refresh_tree();
+                        self.tree.reveal(&path);
+                        self.tree.expanded.insert(path);
+                        self.tree.rebuild();
+                    }
+                    Err(e) => self.msg(format!("Create folder failed: {e}")),
+                }
             }
-            PromptKind::NewFile(dir) => {
+            PromptKind::New(dir) => {
                 let path = self.resolve(&dir, &input);
                 if path.exists() {
                     return self.msg(format!("{} already exists", self.rel(&path)));
@@ -243,18 +257,6 @@ impl App {
                 self.refresh_tree();
                 self.tree.reveal(&path);
                 self.open_file(&path, true);
-            }
-            PromptKind::NewFolder(dir) => {
-                let path = self.resolve(&dir, &input);
-                match std::fs::create_dir_all(&path) {
-                    Ok(()) => {
-                        self.refresh_tree();
-                        self.tree.reveal(&path);
-                        self.tree.expanded.insert(path);
-                        self.tree.rebuild();
-                    }
-                    Err(e) => self.msg(format!("Create folder failed: {e}")),
-                }
             }
             PromptKind::RenameMove(src, base) => {
                 if input.is_empty() {
@@ -406,4 +408,9 @@ impl App {
             }
         }
     }
+}
+
+/// A typed path without its trailing slashes (`\` counts too on Windows).
+fn trim_slashes(s: &str) -> &str {
+    s.trim_end_matches(|c| c == '/' || (cfg!(windows) && c == '\\'))
 }

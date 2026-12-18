@@ -130,6 +130,8 @@ pub enum Focus {
     Problems,
     /// The find panel's fields.
     Find,
+    /// The page number box at the bottom of a PDF tab.
+    PdfPage,
 }
 
 /// What the bottom panel shows.
@@ -183,8 +185,8 @@ impl Default for Console {
 }
 
 pub enum PromptKind {
-    NewFile(PathBuf),
-    NewFolder(PathBuf),
+    /// Sidebar: New, in this folder: a file, or a folder when the name ends in `/`.
+    New(PathBuf),
     /// (source, folder the typed path is relative to)
     RenameMove(PathBuf, PathBuf),
     SaveAs,
@@ -206,8 +208,7 @@ impl PromptKind {
     fn is_path(&self) -> bool {
         matches!(
             self,
-            PromptKind::NewFile(_)
-                | PromptKind::NewFolder(_)
+            PromptKind::New(_)
                 | PromptKind::RenameMove(..)
                 | PromptKind::SaveAs
                 | PromptKind::OpenPath
@@ -503,7 +504,7 @@ pub struct App {
     find_counted: Option<find::FindCount>,
     file_run: Option<find::FileRun>,
     search_gen: u64,
-    clip: String,
+    pub(crate) clip: String,
     clip_line: bool,
     /// What each cursor copied (pasted back one per cursor when the counts match).
     clip_parts: Option<Vec<String>>,
@@ -515,6 +516,8 @@ pub struct App {
     pub pending_copy: Option<String>,
     /// Copy ran in a Markdown preview tab: the GUI has the preview copy its selected text.
     pub preview_copy: bool,
+    /// The page number box of a PDF tab, while it's edited (`Focus::PdfPage`).
+    pub pdf_page_input: LineEdit,
     /// Sidebar clipboard: paths and whether they were cut.
     pub file_clip: Option<(Vec<PathBuf>, bool)>,
     jumps: Vec<(PathBuf, Pos)>,
@@ -659,6 +662,7 @@ impl App {
             format_saving: Default::default(),
             pending_copy: None,
             preview_copy: false,
+            pdf_page_input: LineEdit::new(""),
             file_clip: None,
             jumps: vec![],
             closed: vec![],

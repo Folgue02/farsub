@@ -285,6 +285,24 @@ pub struct PdfTab {
     pub current: usize,
     /// Moves from keys and commands, for the GUI to apply.
     pub moves: Vec<PdfMove>,
+    /// How far down `page` the view's top is, in points.
+    pub top_y: f32,
+    /// The line being read, a third of the way down the view: its page, and how far down
+    /// it in points (Go to Symbol selects the section it's in).
+    pub read_page: usize,
+    pub read_y: f32,
+    /// The Go to Symbol entry last chosen (an index into its list), and where the view
+    /// was put for it (NaN until shown): while the view stays there, Go to Symbol
+    /// selects it again.
+    pub jumped: Option<(usize, f32)>,
+    /// The document's outline, once read.
+    pub outline: std::sync::Arc<Vec<crate::pdf::OutlineItem>>,
+    /// Copy / Select All ran in the tab: the GUI copies or selects its text.
+    pub copy: bool,
+    pub select_all: bool,
+    /// Places left by jumps (a link, an outline entry, a typed page), latest last: Jump
+    /// Back returns to them.
+    pub back: Vec<(usize, f32)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -295,11 +313,27 @@ pub enum PdfMove {
     Screens(f32),
     /// Show this page from its top.
     Page(usize),
+    /// Show this place: a page, and how far down it in points (an outline entry).
+    Dest(usize, Option<f32>),
+    /// Back to where the view was: its top on this page, this far down it (`frac`).
+    Place(usize, f32),
     Start,
     End,
 }
 
 impl PdfTab {
+    /// A move elsewhere in the document that Jump Back can undo.
+    pub fn jump(&mut self, mv: PdfMove) {
+        let here = (self.page, self.frac);
+        if self.back.last() != Some(&here) {
+            self.back.push(here);
+        }
+        if self.back.len() > 100 {
+            self.back.remove(0);
+        }
+        self.moves.push(mv);
+    }
+
     pub fn new(path: PathBuf) -> PdfTab {
         PdfTab {
             path,
@@ -311,6 +345,14 @@ impl PdfTab {
             pages: 0,
             current: 0,
             moves: Vec::new(),
+            top_y: 0.0,
+            read_page: 0,
+            read_y: 0.0,
+            jumped: None,
+            outline: Default::default(),
+            copy: false,
+            select_all: false,
+            back: Vec::new(),
         }
     }
 }

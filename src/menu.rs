@@ -248,7 +248,7 @@ mod tests {
             SidebarCut,
             SidebarCopy,
             SidebarPaste,
-            SidebarNewFile,
+            SidebarNew,
             SidebarRename,
             SidebarDelete,
         ] {

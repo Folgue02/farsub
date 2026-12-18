@@ -131,6 +131,11 @@
   included.
   Results come from the language server when one is attached, otherwise from a built-in
   scan of declaration keywords.
+  It opens on the symbol the cursor is in (decided 2026-12-17): with a language server,
+  the innermost symbol whose range holds the cursor (between symbols, the one that ended
+  last above it); with the built-in scan, the last symbol starting at or above the
+  cursor. Opening it doesn't move the cursor; typing filters from the top as before. In
+  a PDF tab it lists the PDF's outline (see [PDF tabs](pdf.md)).
 - **Word wrap** (`word_wrap`, default **on**): long lines wrap at the pane width, breaking
   after spaces when possible (mid-word otherwise). Continuation rows are indented like
   the line; the line number and diagnostic dot show

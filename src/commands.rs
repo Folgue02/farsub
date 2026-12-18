@@ -101,8 +101,8 @@ pub enum Command {
     FocusSidebar,
     FocusEditor,
     RevealInSidebar,
-    SidebarNewFile,
-    SidebarNewFolder,
+    /// New file or folder (a name ending in `/` makes a folder).
+    SidebarNew,
     SidebarRename,
     SidebarDelete,
     SidebarCopy,
@@ -330,8 +330,7 @@ pub const COMMANDS: &[(Command, &str, bool)] = &[
     (FocusSidebar, "View: Focus Sidebar", true),
     (FocusEditor, "View: Focus Editor", true),
     (RevealInSidebar, "View: Reveal File in Sidebar", true),
-    (SidebarNewFile, "Sidebar: New File…", true),
-    (SidebarNewFolder, "Sidebar: New Folder…", true),
+    (SidebarNew, "Sidebar: New…", true),
     (SidebarRename, "Sidebar: Rename / Move…", true),
     (SidebarDelete, "Sidebar: Move to Trash", true),
     (SidebarCopy, "Sidebar: Copy", true),
@@ -523,5 +522,11 @@ pub fn is_find_command(c: Command) -> bool {
 }
 
 pub fn from_id(s: &str) -> Option<Command> {
+    // Old ids still found in users' keymaps and menus (New File and New Folder became
+    // one New on 2026-12-17).
+    let s = match s {
+        "sidebar_new_file" | "sidebar_new_folder" => "sidebar_new",
+        s => s,
+    };
     COMMANDS.iter().map(|c| c.0).find(|c| id(*c) == s)
 }

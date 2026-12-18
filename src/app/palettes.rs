@@ -113,6 +113,7 @@ impl App {
         };
         let mut loading = false;
         let mut title = String::new();
+        let mut preselect: Option<usize> = None;
         let items: Vec<Item> = match mode {
             Mode::Files => {
                 title = format!("Files in {}", self.project.name());
@@ -134,11 +135,22 @@ impl App {
                     action: Action::Command(*c),
                 })
                 .collect(),
+            Mode::Symbols if self.buf().is_some_and(|b| b.pdf.is_some()) => {
+                let (items, sel) = self.pdf_symbols().unwrap_or_default();
+                let outline = self.buf().and_then(|b| b.pdf.as_ref()).is_some_and(|p| !p.outline.is_empty());
+                title = if outline { "Outline" } else { "Pages (this PDF has no outline)" }.into();
+                preselect = sel;
+                items
+            }
             Mode::Symbols => {
                 title = "Symbols".into();
                 let items = self.buf().map(heuristic_symbols).unwrap_or_default();
                 if self.request_doc_symbols() {
                     loading = true;
+                }
+                // The symbol the cursor is in: the last one starting at or before it.
+                if let Some(cur) = self.buf().map(|b| b.cursor) {
+                    preselect = symbol_at(&items, cur, &[]);
                 }
                 items
             }
@@ -426,6 +438,9 @@ impl App {
                 p.title = title;
             }
             p.set_items(items);
+            if let Some(i) = preselect {
+                p.preselect(i);
+            }
         }
         if mode == Mode::WorkspaceSymbols {
             self.request_workspace_symbols();
@@ -564,6 +579,14 @@ impl App {
         let Some(item) = p.selected().cloned() else {
             return;
         };
+        if let Action::PdfDest(page, y) = item.action {
+            let idx = p.shown.get(p.sel).map(|(i, _)| *i);
+            if let Some(t) = self.buf_mut().and_then(|b| b.pdf.as_mut()) {
+                t.jump(crate::editor::PdfMove::Dest(page, y));
+                t.jumped = idx.map(|i| (i, f32::NAN));
+            }
+            return;
+        }
         match item.action {
             Action::Command(c) => self.run(c),
             Action::Open(path, pos) => {
@@ -670,7 +693,7 @@ impl App {
                 self.keep_setting(key, &f, &format!("{what}: {label}"));
             }
             Action::CodeAction(i) => self.run_code_action(i),
-            Action::None => {}
+            Action::None | Action::PdfDest(..) => {}
         }
     }
 }

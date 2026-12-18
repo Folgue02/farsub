@@ -108,16 +108,12 @@ impl App {
             }
         };
         match cmd {
-            SidebarNewFile => {
+            SidebarNew => {
                 let t = format!(
-                    "New file in {}  (use a/b.txt for subfolders)",
+                    "New in {}  (end with / for a folder; a/b.txt makes subfolders)",
                     rel_dir(self)
                 );
-                self.prompt(&t, "", PromptKind::NewFile(dir.clone()));
-            }
-            SidebarNewFolder => {
-                let t = format!("New folder in {}", rel_dir(self));
-                self.prompt(&t, "", PromptKind::NewFolder(dir.clone()));
+                self.prompt(&t, "", PromptKind::New(dir.clone()));
             }
             SidebarRename => {
                 let Some(src) = self.tree.selected_path().map(Path::to_path_buf) else {

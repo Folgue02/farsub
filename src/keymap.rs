@@ -305,12 +305,8 @@ mod tests {
         };
         assert_eq!(km.lookup(k, Ctx::Global), Some(ShowCommands));
         assert_eq!(
-            km.lookup(key_for_char('A'), Ctx::Sidebar),
-            Some(SidebarNewFolder)
-        );
-        assert_eq!(
             km.lookup(key_for_char('a'), Ctx::Sidebar),
-            Some(SidebarNewFile)
+            Some(SidebarNew)
         );
         assert!(km.shortcut(Save).ends_with("+S"));
         assert_eq!(

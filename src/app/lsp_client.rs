@@ -713,25 +713,31 @@ impl App {
                     return;
                 };
                 let lines = &self.buffers[bi].lines;
-                let mut items = vec![];
+                // Each symbol with its whole range (for finding the one the cursor is in).
+                let mut found: Vec<(Item, (Pos, Pos))> = vec![];
+                let range = |r: &lt::Range| {
+                    (
+                        from_lsp(lines, r.start.line, r.start.character),
+                        from_lsp(lines, r.end.line, r.end.character),
+                    )
+                };
                 match resp {
                     lt::DocumentSymbolResponse::Flat(v) => {
                         for s in v {
-                            let pos = from_lsp(
-                                lines,
-                                s.location.range.start.line,
-                                s.location.range.start.character,
-                            );
-                            items.push(Item {
-                                icon: Some(kind_name(kind_num(&s.kind))),
-                                label: s.name,
-                                detail: format!(
-                                    "{} {}",
-                                    kind_name(kind_num(&s.kind)),
-                                    s.container_name.unwrap_or_default()
-                                ),
-                                action: Action::Goto(pos),
-                            });
+                            let rg = range(&s.location.range);
+                            found.push((
+                                Item {
+                                    icon: Some(kind_name(kind_num(&s.kind))),
+                                    label: s.name,
+                                    detail: format!(
+                                        "{} {}",
+                                        kind_name(kind_num(&s.kind)),
+                                        s.container_name.unwrap_or_default()
+                                    ),
+                                    action: Action::Goto(rg.0),
+                                },
+                                rg,
+                            ));
                         }
                     }
                     lt::DocumentSymbolResponse::Nested(v) => {
@@ -739,34 +745,55 @@ impl App {
                             v: Vec<lt::DocumentSymbol>,
                             depth: usize,
                             lines: &[String],
-                            out: &mut Vec<Item>,
+                            out: &mut Vec<(Item, (Pos, Pos))>,
                         ) {
                             for s in v {
                                 let r = s.selection_range.start;
-                                out.push(Item {
-                                    icon: Some(kind_name(kind_num(&s.kind))),
-                                    label: format!("{}{}", "  ".repeat(depth), s.name),
-                                    // Only the name and its kind (no signature).
-                                    detail: kind_name(kind_num(&s.kind)).to_string(),
-                                    action: Action::Goto(from_lsp(lines, r.line, r.character)),
-                                });
+                                let full = (
+                                    from_lsp(lines, s.range.start.line, s.range.start.character),
+                                    from_lsp(lines, s.range.end.line, s.range.end.character),
+                                );
+                                out.push((
+                                    Item {
+                                        icon: Some(kind_name(kind_num(&s.kind))),
+                                        label: format!("{}{}", "  ".repeat(depth), s.name),
+                                        // Only the name and its kind (no signature).
+                                        detail: kind_name(kind_num(&s.kind)).to_string(),
+                                        action: Action::Goto(from_lsp(lines, r.line, r.character)),
+                                    },
+                                    full,
+                                ));
                                 if let Some(ch) = s.children {
                                     walk(ch, depth + 1, lines, out);
                                 }
                             }
                         }
-                        walk(v, 0, lines, &mut items);
+                        walk(v, 0, lines, &mut found);
                     }
                 }
-                items.sort_by_key(|i| match i.action {
+                found.sort_by_key(|(i, _)| match i.action {
                     Action::Goto(p) => p,
                     _ => Pos::default(),
                 });
+                let (items, ranges): (Vec<Item>, Vec<(Pos, Pos)>) = found.into_iter().unzip();
+                // Where the cursor was when Go to Symbol opened.
+                let cur = (self.palette().and_then(|p| p.origin))
+                    .map(|(_, c, _)| c)
+                    .unwrap_or(self.buffers[bi].cursor);
+                let sel = symbol_at(&items, cur, &ranges);
+                let mut typed = false;
                 if let Some(p) = self.palette() {
                     p.loading = false;
                     p.set_items(items);
+                    if let Some(i) = sel {
+                        p.preselect(i);
+                    }
+                    typed = !p.needle().is_empty();
                 }
-                self.palette_preview();
+                // Previewing the symbol the cursor is already in would only move it.
+                if typed {
+                    self.palette_preview();
+                }
             }
             Pending::WorkspaceSymbols => {
                 let Some(p) = self.palette() else { return };

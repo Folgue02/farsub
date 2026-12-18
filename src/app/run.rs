@@ -541,7 +541,7 @@ impl App {
                     self.msg("Menu bar hidden — F10 still opens it");
                 }
             }
-            SidebarNewFile | SidebarNewFolder | SidebarRename | SidebarDelete | SidebarCopy
+            SidebarNew | SidebarRename | SidebarDelete | SidebarCopy
             | SidebarCut | SidebarPaste | SidebarDuplicate | SidebarCopyPath => {
                 if !self.sidebar_visible {
                     self.focus_sidebar();

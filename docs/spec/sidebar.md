@@ -30,8 +30,14 @@
   Refresh (F5 or Shift+R in the sidebar).
 
 - Every project folder is a top-level node. Keyboard: arrows/hjkl move and fold, Enter
-  opens, Space marks, `a` new file, `A` new folder, `r` rename/move, `c`/`x`/`p`
-  copy/cut/paste, `D` duplicate, `y` copy path, `d`/Delete trash (asks), `.` hidden files.
+  opens, Space marks, `a` (or Cmd+N) new, `r` rename/move, `c`/`x`/`p` copy/cut/paste,
+  `D` duplicate, `y` copy path, `d`/Delete trash (asks), `.` hidden files.
+- **New…** (Sidebar menu, the sidebar's right-click menu, `a`) makes a file or a folder
+  in the selected folder (or the selected file's folder), decided 2026-12-17 (they used
+  to be New File and New Folder). A name ending in `/` makes a folder (`docs/img/`);
+  anything else a file, which opens (`src/util.rs`). Folders on the way that don't exist
+  are made too. A name that exists says so and makes nothing. Old keymaps and menus
+  naming `sidebar_new_file` or `sidebar_new_folder` get New.
 - Hover highlight; folders open/close with a slide + rotating arrow animation.
 - Rows react when the mouse button goes **down** (a folder opens/closes, a file is
   selected), not on release; double-click opens a file. Editor tabs, the bottom panel's
