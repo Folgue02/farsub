@@ -6655,10 +6655,17 @@ fn pdf_opens_in_a_tab() {
     press(&mut h, Modifiers::NONE, Key::PageDown);
     let t = pdf_tab(&h);
     assert!(t.page > 0 || t.frac > 0.3, "{t:?}");
-    press(&mut h, CMD, Key::End);
+    // The document's end and start: Cmd+Down / Cmd+Up on macOS, Ctrl+End / Ctrl+Home
+    // elsewhere.
+    let (doc_end, doc_start) = if cfg!(target_os = "macos") {
+        (Key::ArrowDown, Key::ArrowUp)
+    } else {
+        (Key::End, Key::Home)
+    };
+    press(&mut h, CMD, doc_end);
     assert_eq!(pdf_tab(&h).current, 2);
     assert!(wait(&mut h, 10, |g| g.pdf_rendered(bid).contains(&2)), "last page rendered");
-    press(&mut h, CMD, Key::Home);
+    press(&mut h, CMD, doc_start);
     assert_eq!((pdf_tab(&h).page, pdf_tab(&h).frac), (0, 0.0));
     // Right goes to the next page; Down scrolls a little.
     press(&mut h, Modifiers::NONE, Key::ArrowRight);
