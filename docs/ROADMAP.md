@@ -20,7 +20,8 @@ ships with their definitions and tests from the start.
 - [ ] Try the Java checklist on a real project: Go to Definition into library jars, hover
       and definition on Lombok members, completion with auto-import, code actions,
       rename across files, find references, format, edits in one file seen in another
-- [ ] `.http` request files: write requests next to the code, send them, see the response
+- [x] `.http` request files: write requests next to the code, run them (Alt+Enter or
+      right-click), see the response beside them
 - [ ] Test under the caret: run the test method or class the caret is in (Java, Rust,
       Python, JavaScript at least)
 - [ ] Relaying between language servers, for the Spring Boot language server

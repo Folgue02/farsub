@@ -513,7 +513,8 @@ breadcrumb bar shows the files you followed to get there; click one to go back.
 ## HTTP request files
 
 Write requests in an `.http` file next to your code, put the caret in one and press
-**Alt+Enter** (**HTTP: Send Request**, also in the Tools menu). The response (status,
+**Alt+Enter**, or right-click it and choose **HTTP: Run Request** (also in the Tools
+menu, and in the command palette while an `.http` file is open). The response (status,
 time, headers and the body, with JSON indented) shows in a tab to the right, which the
 next request reuses.
 

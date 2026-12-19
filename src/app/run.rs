@@ -567,7 +567,7 @@ impl App {
                 self.msg("Language servers restarted");
             }
             FillFromUrl => self.fill_from_url_prompt(),
-            SendRequest => self.send_request(),
+            RunRequest => self.run_request(),
             GitNextChange => self.goto_git_change(true),
             GitPrevChange => self.goto_git_change(false),
             RevertFile => {

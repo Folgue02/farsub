@@ -66,6 +66,9 @@ impl App {
             SidebarPaste => self.file_clip.is_some(),
             RemovePackage => !self.packages.is_empty(),
             OpenProjectInNewWindow => self.project_file_target().is_some(),
+            RunRequest => self
+                .buf()
+                .is_some_and(|b| b.response_of.is_none() && http::is_http(b)),
             _ => true,
         }
     }

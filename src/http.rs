@@ -626,7 +626,13 @@ Accept: */*
             std::path::PathBuf::from(std::env::var("FARSUB_HTTP_FILE").expect("FARSUB_HTTP_FILE"));
         let l = lines(&std::fs::read_to_string(&path).unwrap());
         for (i, _) in l.iter().enumerate().filter(|(_, l)| l.starts_with("###")) {
-            let r = request_at(&l, i, path.parent(), &|n| std::env::var(n).ok()).unwrap();
+            let r = match request_at(&l, i, path.parent(), &|n| std::env::var(n).ok()) {
+                Ok(r) => r,
+                Err(e) => {
+                    println!("=== {}\n(not sent) {e}\n", l[i]);
+                    continue;
+                }
+            };
             let (out, took) = send(&r);
             println!(
                 "=== {} ({})\n{}",

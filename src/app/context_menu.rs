@@ -131,7 +131,12 @@ fn only_when_enabled(cmd: Command) -> bool {
     use Command::*;
     matches!(
         cmd,
-        OpenProjectInNewWindow | PinTab | UnpinTab | MoveTerminalToEditor | MoveTerminalToPanel
+        OpenProjectInNewWindow
+            | PinTab
+            | UnpinTab
+            | MoveTerminalToEditor
+            | MoveTerminalToPanel
+            | RunRequest
     )
 }
 
