@@ -843,14 +843,17 @@ fn line_job(
     spans: Option<&Vec<Span>>,
     font: &FontId,
     fg: Color32,
+    (from_byte, from_col): (usize, usize),
     scroll_x: usize,
     cols: usize,
 ) -> LayoutJob {
     let mut job = LayoutJob::default();
-    let mut dcol = 0;
+    // Start at a known (byte, display column), such as a wrapped row's start: walking a
+    // long line from its beginning for every row is quadratic.
+    let mut dcol = from_col;
     let mut text = String::new();
     let mut cur: Option<(Color32, bool, bool)> = None;
-    let mut si = 0;
+    let mut si = spans.map_or(0, |sp| sp.partition_point(|s| s.1 <= from_byte));
     let flush = |job: &mut LayoutJob, text: &mut String, st: Option<(Color32, bool, bool)>| {
         if let Some((col, italic, underline)) = st
             && !text.is_empty()
@@ -873,7 +876,8 @@ fn line_job(
             text.clear();
         }
     };
-    for (bi, ch) in line.char_indices() {
+    for (bi, ch) in line[from_byte..].char_indices() {
+        let bi = bi + from_byte;
         let w = char_w(ch, dcol);
         let start = dcol;
         dcol += w;

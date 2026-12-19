@@ -20,6 +20,9 @@ pub fn char_width(c: char, at: usize, tab: usize) -> usize {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Seg {
     pub start: usize,
+    /// Byte offset of the row's first char, so drawing a row of a long line doesn't
+    /// walk the line from its start.
+    pub start_byte: usize,
     pub end: usize,
     pub start_col: usize,
     pub end_col: usize,
@@ -38,19 +41,23 @@ pub fn segments(line: &str, tab: usize, width: usize) -> Vec<Seg> {
     };
     let cont = if lead <= width / 2 { lead } else { 0 };
     let mut out = vec![];
-    let (mut s, mut sc) = (0usize, 0usize); // current row start (dcol, char)
-    let mut brk: Option<(usize, usize)> = None; // last break opportunity after whitespace
+    // Current row start (dcol, char, byte).
+    let (mut s, mut sc, mut sb) = (0usize, 0usize, 0usize);
+    // Last break opportunity after whitespace.
+    let mut brk: Option<(usize, usize, usize)> = None;
     let mut d = 0usize;
-    for (ci, c) in line.chars().enumerate() {
+    let mut chars = 0usize;
+    for (ci, (bi, c)) in line.char_indices().enumerate() {
         let w = char_width(c, d, tab);
         let indent = if out.is_empty() { 0 } else { cont };
         if d > s && d + w - s + indent > width {
-            let (e, ec) = match brk {
+            let (e, ec, eb) = match brk {
                 Some(b) if b.0 > s => b,
-                _ => (d, ci),
+                _ => (d, ci, bi),
             };
             out.push(Seg {
                 start: s,
+                start_byte: sb,
                 end: e,
                 start_col: sc,
                 end_col: ec,
@@ -58,18 +65,21 @@ pub fn segments(line: &str, tab: usize, width: usize) -> Vec<Seg> {
             });
             s = e;
             sc = ec;
+            sb = eb;
             brk = None;
         }
         d += w;
+        chars = ci + 1;
         if c == ' ' || c == '\t' {
-            brk = Some((d, ci + 1));
+            brk = Some((d, ci + 1, bi + c.len_utf8()));
         }
     }
     out.push(Seg {
         start: s,
+        start_byte: sb,
         end: d,
         start_col: sc,
-        end_col: line.chars().count(),
+        end_col: chars,
         indent: if out.is_empty() { 0 } else { cont },
     });
     out
@@ -134,6 +144,13 @@ mod tests {
         assert_eq!((s[0].start, s[0].end, s[0].indent), (0, 15, 0));
         assert_eq!((s[1].start, s[1].end, s[1].indent), (15, 26, 4));
         assert_eq!((s[1].start_col, s[1].end_col), (15, 26));
+        assert_eq!(s[1].start_byte, 15);
+        // Byte offsets past multi-byte chars.
+        let s = segments("ééé ééé ééé", 4, 8);
+        assert!(s.len() > 1, "{s:?}");
+        for g in &s {
+            assert_eq!(g.start_byte, "ééé ééé ééé".char_indices().nth(g.start_col).map(|c| c.0).unwrap_or(22));
+        }
         // A word longer than the row breaks mid-word.
         let s = segments(&"x".repeat(20), 4, 8);
         assert_eq!(

@@ -1,7 +1,7 @@
 //! GUI: the editor pane (text, gutter, caret, scrollbars, mouse).
 
 use super::*;
-use crate::wrap::{Seg, char_width, col_in_seg, seg_of, segments};
+use crate::wrap::{Seg, char_width, col_in_seg, seg_of};
 
 /// One visible editor row: a slice of a buffer line (the whole line unless wrapping).
 #[derive(Clone, Copy, Debug)]
@@ -17,16 +17,17 @@ pub(super) struct Row {
 }
 
 /// The rows of line `ln`: wrapped at `wrap` columns, or the whole line as one row.
-fn line_segs(b: &Buffer, ln: usize, wrap: Option<usize>) -> Vec<Seg> {
+fn line_segs(b: &Buffer, ln: usize, wrap: Option<usize>) -> std::rc::Rc<Vec<Seg>> {
     match wrap {
-        Some(w) => segments(&b.lines[ln], b.tab_size, w),
-        None => vec![Seg {
+        Some(w) => b.wrap_rows(ln, w),
+        None => std::rc::Rc::new(vec![Seg {
             start: 0,
+            start_byte: 0,
             end: usize::MAX / 2,
             start_col: 0,
             end_col: b.lines[ln].chars().count(),
             indent: 0,
-        }],
+        }]),
     }
 }
 
@@ -107,7 +108,7 @@ fn build_rows(
     while rows.len() < n && ln < b.lines.len() {
         let segs = line_segs(b, ln, wrap);
         let count = segs.len();
-        for (k, sg) in segs.into_iter().enumerate().skip(skip) {
+        for (k, &sg) in segs.iter().enumerate().skip(skip) {
             if rows.len() >= n {
                 break;
             }
@@ -124,6 +125,23 @@ fn build_rows(
         skip = 0;
     }
     rows
+}
+
+/// Display columns of byte ranges in `line`, given in order (search matches), in one
+/// pass along the line.
+fn match_dcols(line: &str, ranges: &[(usize, usize)]) -> Vec<(usize, usize)> {
+    let (mut at, mut d) = (0usize, 0usize);
+    let mut to = |b: usize| {
+        if b < at {
+            (at, d) = (0, 0);
+        }
+        for c in line[at..b].chars() {
+            d += char_w(c, d);
+        }
+        at = b;
+        d
+    };
+    ranges.iter().map(|&(s, e)| (to(s), to(e))).collect()
 }
 
 /// The row showing display column `d` of line `ln`, if visible.
@@ -632,6 +650,16 @@ impl Gui {
         } else {
             None
         };
+        // A wrapped long line shows on many rows: measure its columns once per frame,
+        // not once per row (a minified file's line is megabytes long).
+        let dcol_memo = std::cell::RefCell::new(HashMap::<(usize, usize), usize>::new());
+        let dcol_of = |ln: usize, line: &str, col: usize| -> usize {
+            *dcol_memo
+                .borrow_mut()
+                .entry((ln, col))
+                .or_insert_with(|| display_col(line, col))
+        };
+        let mut find_memo: HashMap<usize, Vec<(usize, usize)>> = HashMap::new();
         for row in &rows {
             let ln = row.line;
             let y = row.y;
@@ -709,14 +737,14 @@ impl Gui {
             // Selections.
             for &(a, z) in sel_spans.iter().filter(|(a, z)| a.line <= ln && z.line >= ln) {
                 let s = if a.line == ln {
-                    display_col(line, a.col)
+                    dcol_of(ln, line, a.col)
                 } else {
                     0
                 };
                 let mut e = if z.line == ln {
-                    display_col(line, z.col)
+                    dcol_of(ln, line, z.col)
                 } else {
-                    display_col(line, usize::MAX) + 1
+                    dcol_of(ln, line, usize::MAX) + 1
                 };
                 if e == s && z.line != ln {
                     e = s + 1;
@@ -732,7 +760,7 @@ impl Gui {
             }
             // Matching brackets: both boxed.
             for at in bracket_pair.iter().flat_map(|(a, z)| [*a, *z]).filter(|p| p.line == ln) {
-                let dc = display_col(line, at.col);
+                let dc = dcol_of(ln, line, at.col);
                 if dc >= rs && dc < re {
                     let br = Rect::from_min_max(Pos2::new(xr(dc), y + 1.0), Pos2::new(xr(dc + 1), y + lh - 1.0));
                     text_clip.rect_filled(br, 2.0, mix(c.bg, bracket_col, 0.25));
@@ -741,9 +769,11 @@ impl Gui {
             }
             // Search matches.
             if let Some(m) = &find_m {
-                for (s, e) in m.find_in(line) {
-                    let sc = display_col(line, line[..s].chars().count()).max(rs);
-                    let ec = display_col(line, line[..e].chars().count()).min(re);
+                let spans = find_memo
+                    .entry(ln)
+                    .or_insert_with(|| match_dcols(line, &m.find_in(line)));
+                for &(sc, ec) in spans.iter() {
+                    let (sc, ec) = (sc.max(rs), ec.min(re));
                     if ec <= sc {
                         continue;
                     }
@@ -808,7 +838,15 @@ impl Gui {
             if wrap.is_some() {
                 let n = row.seg.end - row.seg.start;
                 if n > 0 {
-                    let job = line_job(line, spans, &font, c.fg, row.seg.start, n - 1);
+                    let job = line_job(
+                        line,
+                        spans,
+                        &font,
+                        c.fg,
+                        (row.seg.start_byte, row.seg.start),
+                        row.seg.start,
+                        n - 1,
+                    );
                     text_clip.galley(
                         Pos2::new(xr(row.seg.start), y + (lh - rh) / 2.0),
                         p.layout_job(job),
@@ -816,7 +854,7 @@ impl Gui {
                     );
                 }
             } else {
-                let job = line_job(line, spans, &font, c.fg, b.scroll_x, text_cols + 2);
+                let job = line_job(line, spans, &font, c.fg, (0, 0), b.scroll_x, text_cols + 2);
                 let skipped = skipped_cols(line, b.scroll_x);
                 text_clip.galley(
                     Pos2::new(text_left + skipped as f32 * cw, y + (lh - rh) / 2.0),
