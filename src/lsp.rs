@@ -31,6 +31,11 @@ pub enum Pending {
     /// `update`: asked again because the caret moved (dropped if the popup closed since).
     SignatureHelp { buf: usize, pos: Pos, open: Option<Pos>, manual: bool, update: bool },
     ResolveAction { buf: usize },
+    /// The text of an address that isn't a file (`ServerConfig::contents`), to show at a
+    /// position.
+    Contents { uri: String, line: u32, character: u32 },
+    /// workspace/willRenameFiles for the move in `App::file_move`.
+    WillRename,
     Other,
 }
 
@@ -316,6 +321,15 @@ impl Client {
             .unwrap_or_default()
     }
 
+    /// Whether the server asked to hear about `op` ("willRename", "didRename") for this
+    /// file or folder (`workspace.fileOperations` in its capabilities).
+    pub fn wants_file_op(&self, op: &str, path: &Path, is_dir: bool) -> bool {
+        self.ready
+            && self.alive
+            && path.starts_with(&self.root)
+            && file_op_matches(&self.caps, op, path, is_dir)
+    }
+
     /// The process's exit code, if it has exited.
     pub fn exit_code(&mut self) -> Option<i32> {
         self.child.try_wait().ok().flatten().and_then(|s| s.code())
@@ -370,7 +384,11 @@ fn initialize_params(root: &Path) -> Value {
                 "configuration": true,
                 "workspaceFolders": true,
                 "applyEdit": true,
-                "workspaceEdit": {"documentChanges": true},
+                "workspaceEdit": {
+                    "documentChanges": true,
+                    "resourceOperations": ["create", "rename", "delete"]
+                },
+                "fileOperations": {"willRename": true, "didRename": true},
                 "symbol": {},
                 "executeCommand": {}
             },
@@ -413,6 +431,46 @@ fn initialize_params(root: &Path) -> Value {
 
 // ---------- helpers ----------
 
+/// Whether a file operation filter in `caps` (`workspace.fileOperations.<op>.filters`)
+/// matches `path`. A filter is a glob, optionally only for files or only for folders.
+pub fn file_op_matches(caps: &Value, op: &str, path: &Path, is_dir: bool) -> bool {
+    let Some(filters) = caps
+        .pointer(&format!("/workspace/fileOperations/{op}/filters"))
+        .and_then(Value::as_array)
+    else {
+        return false;
+    };
+    let p = path.to_string_lossy().replace('\\', "/");
+    filters.iter().any(|f| {
+        if f.get("scheme")
+            .and_then(Value::as_str)
+            .is_some_and(|s| s != "file")
+        {
+            return false;
+        }
+        let Some(pat) = f.get("pattern") else {
+            return false;
+        };
+        match pat.get("matches").and_then(Value::as_str) {
+            Some("file") if is_dir => return false,
+            Some("folder") if !is_dir => return false,
+            _ => {}
+        }
+        let Some(glob) = pat.get("glob").and_then(Value::as_str) else {
+            return false;
+        };
+        let nocase = pat
+            .pointer("/options/ignoreCase")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        globset::GlobBuilder::new(glob)
+            .literal_separator(true)
+            .case_insensitive(nocase)
+            .build()
+            .is_ok_and(|g| g.compile_matcher().is_match(&p))
+    })
+}
+
 /// Replace `${name}` placeholders; `None` if one can't be resolved (the value is dropped).
 fn subst_str(s: &str, vars: &[(&str, String)]) -> Option<String> {
     let mut out = s.to_string();
@@ -437,6 +495,51 @@ fn substitute(v: Value, vars: &[(&str, String)]) -> Option<Value> {
         ),
         other => other,
     })
+}
+
+#[cfg(test)]
+mod file_op_tests {
+    use super::*;
+
+    #[test]
+    fn file_operation_filters() {
+        // What jdtls declares.
+        let caps = serde_json::json!({"workspace": {"fileOperations": {"willRename": {"filters": [
+            {"scheme": "file", "pattern": {"glob": "**/*.java"}},
+            {"scheme": "file", "pattern": {"glob": "**/*", "matches": "folder"}}
+        ]}}}});
+        let m = |p: &str, dir| file_op_matches(&caps, "willRename", Path::new(p), dir);
+        assert!(m("/home/me/api/src/main/java/Note.java", false));
+        assert!(!m("/home/me/api/pom.xml", false));
+        assert!(m("/home/me/api/src/main/java/notes", true));
+        assert!(!file_op_matches(
+            &caps,
+            "didRename",
+            Path::new("/a/B.java"),
+            false
+        ));
+        let caps = serde_json::json!({"workspace": {"fileOperations": {"didRename": {"filters": [
+            {"pattern": {"glob": "**/*.{ts,TSX}", "matches": "file", "options": {"ignoreCase": true}}}
+        ]}}}});
+        assert!(file_op_matches(
+            &caps,
+            "didRename",
+            Path::new("/a/b/c.tsx"),
+            false
+        ));
+        assert!(!file_op_matches(
+            &caps,
+            "didRename",
+            Path::new("/a/b/c.tsx"),
+            true
+        ));
+        assert!(!file_op_matches(
+            &serde_json::json!({}),
+            "didRename",
+            Path::new("/a.ts"),
+            false
+        ));
+    }
 }
 
 #[cfg(test)]

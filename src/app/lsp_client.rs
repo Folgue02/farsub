@@ -354,6 +354,9 @@ impl App {
                         return;
                     }
                     crate::log::warn("lsp", format!("request failed: {m}"));
+                    if matches!(pending, Pending::WillRename) {
+                        return self.will_rename_answer(cid, n, None);
+                    }
                     if let Pending::Format { buf, save: true } = pending {
                         // Formatting failed: save the file as it is.
                         return self.save_after_format(buf);
@@ -660,6 +663,24 @@ impl App {
                 });
             }
             Pending::Definition | Pending::References => {
+                // A definition outside the files (a class in a library jar): ask the server
+                // for its text, if its server file says how.
+                if matches!(pending, Pending::Definition)
+                    && let [(uri, line, character)] = location_uris(&result).as_slice()
+                    && let Some(method) = self.contents_method(cid, uri)
+                {
+                    if let Some(i) = self.buffers.iter().position(|b| b.source_uri.as_ref() == Some(uri)) {
+                        return self.show_contents_at(i, *line, *character);
+                    }
+                    if let Some(c) = self.lsp.clients.get_mut(&cid) {
+                        c.request(
+                            &method,
+                            json!({ "uri": uri }),
+                            Pending::Contents { uri: uri.clone(), line: *line, character: *character },
+                        );
+                    }
+                    return;
+                }
                 let locs = parse_locations(result);
                 if locs.is_empty() {
                     return self.msg("No results");
@@ -948,6 +969,22 @@ impl App {
                     self.on_signature_help(buf, pos, open, manual, result);
                 }
             }
+            Pending::Contents { uri, line, character } => {
+                let text = match &result {
+                    Value::String(s) => s.clone(),
+                    v => v
+                        .get("text")
+                        .or_else(|| v.get("content"))
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_string(),
+                };
+                if text.is_empty() {
+                    return self.msg("The language server has no source for that");
+                }
+                self.open_contents(cid, uri, &text, line, character);
+            }
+            Pending::WillRename => self.will_rename_answer(cid, req_id, Some(result)),
             Pending::Other => {}
         }
     }
@@ -1163,18 +1200,28 @@ impl App {
         self.rel(path)
     }
 
+    /// Apply a workspace edit in order: text edits go into buffers (opened as needed and left
+    /// unsaved), files are created, renamed (open tabs follow) or moved to the Trash.
+    /// Returns (text edits, files touched).
     pub(super) fn apply_workspace_edit(&mut self, edit: lt::WorkspaceEdit) -> (usize, usize) {
-        let mut per_file: Vec<(PathBuf, Vec<lt::TextEdit>)> = vec![];
+        enum Step {
+            Edit(PathBuf, Vec<lt::TextEdit>),
+            Create(PathBuf, bool, bool),
+            Rename(PathBuf, PathBuf, bool, bool),
+            Delete(PathBuf),
+        }
+        let path = |u: &lt::Uri| uri_to_path(u.as_str());
+        let mut steps = vec![];
         if let Some(changes) = edit.changes {
             for (uri, edits) in changes {
-                if let Some(p) = uri_to_path(uri.as_str()) {
-                    per_file.push((p, edits));
+                if let Some(p) = path(&uri) {
+                    steps.push(Step::Edit(p, edits));
                 }
             }
         }
-        let push_tde = |tde: lt::TextDocumentEdit, out: &mut Vec<(PathBuf, Vec<lt::TextEdit>)>| {
-            if let Some(p) = uri_to_path(tde.text_document.uri.as_str()) {
-                let edits = tde
+        let tde = |t: lt::TextDocumentEdit| {
+            path(&t.text_document.uri).map(|p| {
+                let edits = t
                     .edits
                     .into_iter()
                     .map(|e| match e {
@@ -1182,48 +1229,108 @@ impl App {
                         lt::OneOf::Right(a) => a.text_edit,
                     })
                     .collect();
-                out.push((p, edits));
-            }
+                Step::Edit(p, edits)
+            })
         };
+        let flags = |o: Option<bool>, i: Option<bool>| (o.unwrap_or(false), i.unwrap_or(false));
         match edit.document_changes {
-            Some(lt::DocumentChanges::Edits(v)) => {
-                for t in v {
-                    push_tde(t, &mut per_file);
-                }
-            }
+            Some(lt::DocumentChanges::Edits(v)) => steps.extend(v.into_iter().filter_map(tde)),
             Some(lt::DocumentChanges::Operations(ops)) => {
                 for op in ops {
-                    if let lt::DocumentChangeOperation::Edit(t) = op {
-                        push_tde(t, &mut per_file);
-                    }
+                    use lt::{DocumentChangeOperation as D, ResourceOp as R};
+                    let step = match op {
+                        D::Edit(t) => tde(t),
+                        D::Op(R::Create(c)) => path(&c.uri).map(|p| {
+                            let (o, i) = c
+                                .options
+                                .map_or((false, false), |o| flags(o.overwrite, o.ignore_if_exists));
+                            Step::Create(p, o, i)
+                        }),
+                        D::Op(R::Rename(r)) => {
+                            path(&r.old_uri).zip(path(&r.new_uri)).map(|(a, b)| {
+                                let (o, i) = r.options.map_or((false, false), |o| {
+                                    flags(o.overwrite, o.ignore_if_exists)
+                                });
+                                Step::Rename(a, b, o, i)
+                            })
+                        }
+                        D::Op(R::Delete(d)) => path(&d.uri).map(Step::Delete),
+                    };
+                    steps.extend(step);
                 }
             }
             None => {}
         }
-        let (mut n, files) = (0, per_file.len());
+        let (mut n, mut files) = (0, std::collections::HashSet::new());
         let (cur, focus, group) = (self.cur, self.focus, self.group);
-        for (path, edits) in per_file {
-            let Some(i) = self.open_file(&path, false) else {
-                continue;
-            };
-            let b = &mut self.buffers[i];
-            let es: Vec<_> = edits
-                .into_iter()
-                .map(|e| {
-                    (
-                        from_lsp(&b.lines, e.range.start.line, e.range.start.character),
-                        from_lsp(&b.lines, e.range.end.line, e.range.end.character),
-                        e.new_text,
-                    )
-                })
-                .collect();
-            n += es.len();
-            b.apply_edits(es);
+        for step in steps {
+            match step {
+                Step::Edit(path, edits) => {
+                    let Some(i) = self.open_file(&path, false) else {
+                        continue;
+                    };
+                    files.insert(path);
+                    let b = &mut self.buffers[i];
+                    let es: Vec<_> = edits
+                        .into_iter()
+                        .map(|e| {
+                            (
+                                from_lsp(&b.lines, e.range.start.line, e.range.start.character),
+                                from_lsp(&b.lines, e.range.end.line, e.range.end.character),
+                                e.new_text,
+                            )
+                        })
+                        .collect();
+                    n += es.len();
+                    b.apply_edits(es);
+                }
+                Step::Create(path, overwrite, ignore) => {
+                    if path.exists() && (ignore || !overwrite) {
+                        continue;
+                    }
+                    if let Some(dir) = path.parent() {
+                        let _ = std::fs::create_dir_all(dir);
+                    }
+                    match std::fs::write(&path, "") {
+                        Ok(()) => {
+                            files.insert(path);
+                        }
+                        Err(e) => self.msg(format!("Create {} failed: {e}", self.rel(&path))),
+                    }
+                }
+                Step::Rename(from, to, overwrite, ignore) => {
+                    if to.exists() && (ignore || !overwrite) {
+                        if !ignore {
+                            self.msg(format!("{} already exists", self.rel(&to)));
+                        }
+                        continue;
+                    }
+                    if let Some(dir) = to.parent() {
+                        let _ = std::fs::create_dir_all(dir);
+                    }
+                    match crate::fileops::move_path(&from, &to) {
+                        Ok(()) => {
+                            self.rebind_paths(&from, &to);
+                            files.remove(&from);
+                            files.insert(to);
+                        }
+                        Err(e) => self.msg(format!("Rename {} failed: {e}", self.rel(&from))),
+                    }
+                }
+                Step::Delete(path) => {
+                    if let Err(e) = crate::fileops::trash(std::slice::from_ref(&path)) {
+                        self.msg(format!("Delete {} failed: {e}", self.rel(&path)));
+                    } else {
+                        files.insert(path);
+                    }
+                }
+            }
         }
+        self.refresh_tree();
         self.cur = cur.min(self.buffers.len().saturating_sub(1));
         self.group = group;
         self.focus = focus;
-        (n, files)
+        (n, files.len())
     }
 
     pub fn lsp_status(&self) -> String {
@@ -1251,5 +1358,59 @@ impl App {
                 json!({"textDocument": {"uri": path_to_uri(path)}}),
             );
         }
+    }
+
+    /// The request that gets the text of `uri` from client `cid`'s server, if `uri` isn't a
+    /// file and the server's file names one for its scheme.
+    fn contents_method(&self, cid: usize, uri: &str) -> Option<String> {
+        let (scheme, _) = uri.split_once(':')?;
+        if scheme == "file" {
+            return None;
+        }
+        let c = self.lsp.clients.get(&cid)?;
+        self.config.server(&c.server)?.contents.get(scheme).cloned()
+    }
+
+    /// Show what the server sent for `uri` in a read-only tab, at (line, character).
+    fn open_contents(&mut self, cid: usize, uri: String, text: &str, line: u32, character: u32) {
+        let name = uri
+            .split(['?', '#'])
+            .next()
+            .unwrap_or(&uri)
+            .trim_end_matches('/')
+            .rsplit('/')
+            .next()
+            .unwrap_or("source")
+            .replace("%24", "$");
+        // Highlighted as the server's language.
+        let ext = self
+            .lsp
+            .clients
+            .get(&cid)
+            .and_then(|c| self.config.languages.iter().find(|l| l.name == c.lang))
+            .and_then(|l| l.extensions.first().cloned())
+            .unwrap_or_default();
+        let (syntax, grammar) = self.syntax_for(Some(Path::new(&format!("x.{ext}"))), "");
+        let id = self.next_buf_id;
+        self.next_buf_id += 1;
+        let mut b = Buffer::from_text(id, None, text, crate::highlight::HlCache::new(String::new()));
+        b.read_only = true;
+        b.title = Some(name);
+        b.source_uri = Some(uri);
+        b.hl.reset(syntax, grammar);
+        self.push_jump();
+        let i = self.push_buffer(b);
+        self.show_contents_at(i, line, character);
+    }
+
+    fn show_contents_at(&mut self, i: usize, line: u32, character: u32) {
+        self.push_jump();
+        let pg = self.page;
+        let b = &mut self.buffers[i];
+        let pos = from_lsp(&b.lines, line, character);
+        b.goto(pos);
+        center(b, pg);
+        self.set_cur(i);
+        self.focus = Focus::Editor;
     }
 }

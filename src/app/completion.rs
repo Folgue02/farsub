@@ -38,13 +38,14 @@ impl App {
                 if prefix.is_empty() {
                     return Some((0, i));
                 }
+                // Items that start with what was typed come first, in the server's order
+                // (it knows what fits here); the rest by how well they match.
                 matcher.fuzzy_match(&it.filter, &prefix).map(|s| {
-                    let bonus = if it.filter.to_lowercase().starts_with(&prefix) {
-                        1000
+                    if it.filter.to_lowercase().starts_with(&prefix) {
+                        (i64::MAX, i)
                     } else {
-                        0
-                    };
-                    (s + bonus, i)
+                        (s, i)
+                    }
                 })
             })
             .collect();
@@ -57,6 +58,11 @@ impl App {
         if c.shown.is_empty() {
             self.completion = None;
         }
+    }
+
+    #[cfg(test)]
+    pub fn comp_accept_for_test(&mut self) {
+        self.comp_accept()
     }
 
     pub(super) fn comp_accept(&mut self) {

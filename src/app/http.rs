@@ -1,10 +1,10 @@
-//! App: HTTP: Send Request — send the request under the caret in an `.http` file and show
+//! App: HTTP: Run Request — send the request under the caret in an `.http` file and show
 //! the response in a tab beside it. See docs/spec/http-files.md.
 
 use super::*;
 
 /// An `.http` or `.rest` file, or a buffer set to the HTTP syntax.
-fn is_http(b: &Buffer) -> bool {
+pub(super) fn is_http(b: &Buffer) -> bool {
     b.path
         .as_ref()
         .and_then(|p| p.extension())
@@ -13,13 +13,13 @@ fn is_http(b: &Buffer) -> bool {
 }
 
 impl App {
-    pub(super) fn send_request(&mut self) {
+    pub(super) fn run_request(&mut self) {
         let Some(b) = self.buf() else { return };
         if b.response_of.is_some() {
-            return self.msg("Send Request works in the .http file, not in its response");
+            return self.msg("Run Request works in the .http file, not in its response");
         }
         if !is_http(b) {
-            return self.msg("Send Request is for .http files");
+            return self.msg("Run Request is for .http files");
         }
         let dir = b
             .path

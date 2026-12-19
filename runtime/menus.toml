@@ -32,7 +32,7 @@ items = ["toggle_sidebar", "toggle_menu_bar", "-", "layout_single", "layout_colu
 
 [[menu]]
 title = "Tools"
-items = ["show_commands", "-", "run_task", "run_last_task", "send_request", "-", "completion", "hover", "signature_help", "code_actions", "rename", "format", "-", "restart_lsp", "lsp_info", "manage_servers", "install_grammar", "-", "install_package", "install_package_from_file", "install_package_from_folder", "remove_package", "browse_packages", "reload_packages", "-", "pomodoro", "pomodoro_start_pause", "pomodoro_tab", "alarm", "clock_settings"]
+items = ["show_commands", "-", "run_task", "run_last_task", "run_request", "-", "completion", "hover", "signature_help", "code_actions", "rename", "format", "-", "restart_lsp", "lsp_info", "manage_servers", "install_grammar", "-", "install_package", "install_package_from_file", "install_package_from_folder", "remove_package", "browse_packages", "reload_packages", "-", "pomodoro", "pomodoro_start_pause", "pomodoro_tab", "alarm", "clock_settings"]
 
 [[menu]]
 title = "Project"
@@ -45,7 +45,7 @@ items = ["show_keymap", "show_commands", "-", "show_licenses"]
 # Right-click menus.
 # Shift+F10 or the Menu key opens the one for the focused pane.
 [context.editor]
-items = ["cut", "copy", "paste", "-", "select_all", "-", "goto_definition", "find_references", "code_actions", "rename", "hover", "format", "-", "toggle_comment", "-", "copy_file_path", "reveal_in_sidebar", "reveal_in_file_manager", "open_project_in_new_window"]
+items = ["run_request", "-", "cut", "copy", "paste", "-", "select_all", "-", "goto_definition", "find_references", "code_actions", "rename", "hover", "format", "-", "toggle_comment", "-", "copy_file_path", "reveal_in_sidebar", "reveal_in_file_manager", "open_project_in_new_window"]
 
 [context.sidebar]
 items = ["sidebar_new", "-", "sidebar_rename", "sidebar_duplicate", "-", "sidebar_copy", "sidebar_cut", "sidebar_paste", "sidebar_copy_path", "-", "open_terminal_here", "reveal_in_file_manager", "open_project_in_new_window", "-", "sidebar_delete", "-", "remove_folder"]

@@ -180,6 +180,31 @@ impl App {
                 let Some((srcs, cut)) = self.file_clip.clone() else {
                     return self.msg("Nothing to paste — copy (c) or cut (x) files first");
                 };
+                if cut {
+                    let moves: Vec<_> = srcs
+                        .iter()
+                        .filter(|src| src.parent() != Some(dir.as_path()))
+                        .map(|src| {
+                            let name = src.file_name().unwrap_or_default().to_string_lossy();
+                            (src.clone(), fileops::unique_dest(&dir, &name))
+                        })
+                        .collect();
+                    self.file_clip = None;
+                    self.tree.expand_path(&dir);
+                    self.tree.expanded.insert(dir.clone());
+                    if moves
+                        .iter()
+                        .enumerate()
+                        .any(|(i, m)| moves[..i].iter().any(|o| o.1 == m.1))
+                    {
+                        return self.msg(
+                            "Two of the cut items have the same name — move them one at a time",
+                        );
+                    }
+                    let last = moves.last().map(|m| m.1.clone());
+                    let done = format!("Moved {} item(s) into {}", moves.len(), rel_dir(self));
+                    return self.move_files(moves, last, done);
+                }
                 let mut last = None;
                 let mut n = 0;
                 for src in &srcs {
@@ -188,16 +213,8 @@ impl App {
                         .unwrap_or_default()
                         .to_string_lossy()
                         .into_owned();
-                    if cut && src.parent() == Some(dir.as_path()) {
-                        continue;
-                    }
                     let dst = fileops::unique_dest(&dir, &name);
-                    let res = if cut {
-                        fileops::move_path(src, &dst).map(|_| self.rebind_paths(src, &dst))
-                    } else {
-                        fileops::copy_recursive(src, &dst)
-                    };
-                    match res {
+                    match fileops::copy_recursive(src, &dst) {
                         Ok(()) => {
                             n += 1;
                             last = Some(dst);
@@ -205,20 +222,13 @@ impl App {
                         Err(e) => self.msg(format!("{}: {e}", self.rel(src))),
                     }
                 }
-                if cut {
-                    self.file_clip = None;
-                }
                 self.tree.expand_path(&dir);
                 self.tree.expanded.insert(dir.clone());
                 self.refresh_tree();
                 if let Some(p) = last {
                     self.tree.reveal(&p);
                 }
-                self.msg(format!(
-                    "{} {n} item(s) into {}",
-                    if cut { "Moved" } else { "Pasted" },
-                    rel_dir(self)
-                ));
+                self.msg(format!("Pasted {n} item(s) into {}", rel_dir(self)));
             }
             SidebarDuplicate => {
                 let t = self.tree.targets();

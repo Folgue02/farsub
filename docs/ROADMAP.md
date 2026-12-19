@@ -17,10 +17,15 @@ ships with their definitions and tests from the start.
 - [x] Lombok in jdtls (`-javaagent`, installer `[[install.files]]` and recipe revisions)
 - [x] Tasks: task files per kind of project, Run Task / Run Last Task, task terminals,
       Cmd+click on `file:line` in terminal output
-- [ ] Try the Java checklist on a real project: Go to Definition into library jars, hover
+- [x] Try the Java checklist on a real project: Go to Definition into library jars, hover
       and definition on Lombok members, completion with auto-import, code actions,
       rename across files, find references, format, edits in one file seen in another
-- [ ] `.http` request files: write requests next to the code, send them, see the response
+      (`java_checklist_with_jdtls` in src/tests.rs runs it with jdtls on a copy of
+      notes-api; it found and fixed library-jar definitions and completion order)
+- [x] `.http` request files: write requests next to the code, run them (Alt+Enter or
+      right-click), see the response beside them
+- [x] Moving and renaming files updates the code (language servers' file operations), and
+      edits that rename files (Rename Symbol on a Java class) rename them
 - [ ] Test under the caret: run the test method or class the caret is in (Java, Rust,
       Python, JavaScript at least)
 - [ ] Relaying between language servers, for the Spring Boot language server

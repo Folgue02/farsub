@@ -39,8 +39,13 @@ Authorization: Bearer {{$env API_TOKEN}}
 
 ## Sending
 
-- **HTTP: Send Request** (Alt+Enter in the editor; the Tools menu; the command palette)
-  sends the request the caret is in. Outside an `.http` file it says so.
+- **HTTP: Run Request** sends the request the caret is in. It's on Alt+Enter in the
+  editor and in the Tools menu (greyed out outside `.http` files). Outside an `.http`
+  file Alt+Enter says it's for `.http` files.
+- In an `.http` file (decided 2026-12-19) it's also first in the editor's right-click
+  menu, and right-click moves the caret to the click first, so it runs the request
+  clicked on. It's listed in the command palette only while an `.http` file is the
+  current tab; elsewhere it's left out of both rather than shown greyed out.
 - The request runs in the background; the status bar shows "Sending GET /notes…".
   Redirects are followed; it gives up after 2 minutes.
 
@@ -69,7 +74,7 @@ Authorization: Bearer {{$env API_TOKEN}}
   refused, timeout, bad URL), the tab shows the error instead.
 - The tab is highlighted as HTTP: status line, header names, and JSON-like bodies.
 - The status bar says how it went: "POST /notes: 201 Created (38 ms)".
-- The caret stays in the `.http` file, ready for the next request. Send Request from the
+- The caret stays in the `.http` file, ready for the next request. Run Request from the
   response tab itself says to use it in the file.
 
 ## Highlighting

@@ -427,7 +427,7 @@ command = "sidebar_open_keep_focus"
 context = "sidebar"
 [[keys]]
 keys = "Alt+Enter"
-command = "send_request"
+command = "run_request"
 context = "editor"
 [[keys]]
 keys = "Space"

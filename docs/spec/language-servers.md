@@ -96,6 +96,37 @@
   without code actions shows just those. "No code actions here" when there's nothing at
   all. A diagnostic often sits on the token after the mistake (clangd puts a missing `;`
   on the next line), so the cursor goes on the squiggle.
+- **Sources that aren't files** (decided 2026-12-19): some servers answer Goto
+  Definition with an address of their own (jdtls: `jdt://` for a class in a library jar)
+  and send its text on request. A server file's `[contents]` maps such a scheme to that
+  request (`jdt = "java/classFileContents"`, sent `{"uri": …}`; jdtls also needs
+  `extendedClientCapabilities.classFileContentsSupport` in its initialization options).
+  The text opens in a read-only tab named after the class, highlighted as the server's
+  language, with the caret on the definition; going there again reuses the tab. Hover
+  and definitions inside that tab aren't asked for (it isn't a file the server has
+  open). Not kept between sessions.
+- **Edits that create, rename or delete files** (decided 2026-12-19): a server's edit
+  (Rename Symbol, a code action, `workspace/applyEdit`) is applied step by step in its
+  order. Text edits go into the files' tabs (opened as needed, left unsaved, as before);
+  files are created, renamed (their open tabs follow) or moved to the Trash. Renaming a
+  Java class with Rename Symbol now renames its file too, as jdtls asks.
+- **Moving and renaming files updates the code** (decided 2026-12-19), with the
+  protocol's file operations, so nothing is specific to a language: a server lists the
+  files and folders it wants to hear about (`workspace.fileOperations`). Before a rename
+  or move in the sidebar (`r`, or cut and paste), each running server whose list matches
+  is asked what else has to change (`workspace/willRenameFiles`); jdtls answers with the
+  package line and every import (and renaming the file renames the class), the
+  TypeScript server with import paths, rust-analyzer with `mod` lines. If the answers
+  change any code, FarSub asks "Moving Note.java changes code in 4 files. Update them?":
+  Y / Enter moves and applies the edits (left unsaved, like Rename Symbol), N just moves,
+  Esc cancels and moves nothing. Without changes it just moves. Afterwards the servers
+  that asked are told (`workspace/didRenameFiles`). Destination folders that don't exist
+  yet are made first and announced (`workspace/didChangeWatchedFiles`), and the servers
+  are asked a second later, since jdtls only plans a move into a package it knows;
+  Esc removes those folders again. A server that doesn't answer in 5 seconds is skipped
+  ("references weren't updated"). Limits: only servers already running take part (open
+  a file of that language first); moves made outside FarSub (a terminal, Finder) aren't
+  refactored; undo works per open file, like Rename Symbol.
 - **Signature help** (decided 2026-11-24), for any server with `signatureHelpProvider`:
   typing one of its trigger characters (usually `(` and `,`) shows the signature of the
   call the caret is in, in a small popup above the caret (below it when there's no room,

@@ -128,6 +128,8 @@ impl App {
                 .iter()
                 .filter(|c| c.2)
                 .filter(|c| self.config.editor.wakatime || !App::wakatime_command(c.0))
+                // Only in the files it works in.
+                .filter(|c| c.0 != Command::RunRequest || self.enabled(c.0))
                 .map(|(c, name, _)| Item {
                     icon: None,
                     label: name.to_string(),

@@ -3,6 +3,14 @@ command = "jdtls"
 root_markers = ["pom.xml", "build.gradle", "build.gradle.kts", "settings.gradle"]
 description = "Eclipse JDT language server for Java (needs Java 21 or newer)"
 
+# Goto Definition into a library jar: jdtls answers with a jdt:// address and sends the
+# class's source (attached or decompiled) when asked.
+[initialization_options.extendedClientCapabilities]
+classFileContentsSupport = true
+
+[contents]
+jdt = "java/classFileContents"
+
 # The latest build from eclipse.org, started through a launcher FarSub writes (no Python
 # needed, unlike jdtls's own script). Each project gets its own workspace folder.
 [install]
