@@ -1,6 +1,8 @@
 //! End-to-end tests: drive the real GUI headlessly with egui_kittest (keys, text, clicks),
 //! check app state and the filesystem, and render screenshots.
 
+mod stress;
+
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 

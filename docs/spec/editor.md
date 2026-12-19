@@ -250,6 +250,26 @@
 - Right-click moves the cursor to the click (unless it lands inside the selection, which is
   kept) and opens the editor context menu.
 
+## Big files and long lines
+
+Checked on 2026-12-19 with stress tests (`src/tests/stress.rs`, run by hand in a release
+build) on a 63 MB log, a 2 MB minified bundle that is a single line, 16 MB of JSON, a
+100,000-line Java file and a binary file:
+- Files open in well under a second and stay editable, with no size limit and no
+  read-only mode. Typing, moving, undo, Find and Save stay under about 25 ms a step in
+  each, also with word wrap on.
+- Lines longer than 20,000 bytes aren't syntax highlighted (tree-sitter and the regex
+  fallback alike); the rest of the file still is.
+- Find measures match columns in one pass along the line, word-wrapped rows of a line are
+  kept until its text, the tab size or the width changes, and a wrapped row is drawn from
+  its own start, so very long lines cost about the same as short ones.
+- Binary files (a NUL byte in the first 8 KB, not UTF-16) aren't opened: the status bar
+  says "Binary file — not opening".
+- Memory: a big file's syntax tree takes far more memory than its text (about 500 MB for
+  the 16 MB JSON file). Opening and closing it again levels off rather than growing.
+- Terminals keep 5,000 lines of history each, so a terminal printing millions of lines
+  stays at the same memory and the editor stays responsive meanwhile.
+
 ## Scrollbars
 
 - Every editor pane has a vertical scrollbar on the right: thin, wider on hover.

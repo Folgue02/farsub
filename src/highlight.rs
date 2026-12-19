@@ -711,10 +711,26 @@ impl HlCache {
                 ..Injected::default()
             };
         }
-        let (start, end) = byte_range(text, from, to);
-        let mut layers = vec![(query, tree.clone())];
-        injection_layers(syn, text, &g, tree, start..end, &mut self.injected, 0, &mut layers);
-        self.spans = highlight_lines(&layers, &syn.theme, text, from, to);
+        // Runs of ordinary lines; lines longer than LONG_LINE (minified code) stay plain.
+        let mut spans = Vec::with_capacity(to.saturating_sub(from));
+        let mut l = from;
+        while l < to {
+            if text[l].len() > LONG_LINE {
+                spans.push(vec![]);
+                l += 1;
+                continue;
+            }
+            let mut e = l;
+            while e < to && text[e].len() <= LONG_LINE {
+                e += 1;
+            }
+            let (start, end) = byte_range(text, l, e);
+            let mut layers = vec![(query.clone(), tree.clone())];
+            injection_layers(syn, text, &g, tree, start..end, &mut self.injected, 0, &mut layers);
+            spans.extend(highlight_lines(&layers, &syn.theme, text, l, e));
+            l = e;
+        }
+        self.spans = spans;
         self.first = from;
         self.made_for = Some(key);
         done
@@ -912,6 +928,10 @@ struct Injected {
 
 /// How deep embedded code may nest (PHP → HTML → CSS is three).
 const MAX_INJECTION_DEPTH: usize = 3;
+
+/// Lines longer than this (in bytes) aren't highlighted: minified bundles and data dumps
+/// would take seconds per keystroke, and nobody reads them in color.
+pub const LONG_LINE: usize = 20_000;
 
 /// Find the code in other languages inside `tree` that touches `range` (bytes), parse
 /// it with its own grammar and add a layer for it to `out`, then look inside that code

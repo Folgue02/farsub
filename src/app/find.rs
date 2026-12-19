@@ -651,6 +651,7 @@ impl App {
         if let Some(i) = self.buffers.iter().position(|b| b.results.is_some()) {
             let b = &mut self.buffers[i];
             b.lines = vec![String::new()];
+            b.text_gen += 1;
             b.cursor = Pos::default();
             b.anchor = None;
             b.scroll_y = 0;

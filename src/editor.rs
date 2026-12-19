@@ -364,6 +364,13 @@ pub const PDF_ZOOM_MAX: f32 = 8.0;
 /// `Preview::src` when the file shown isn't open in a tab.
 pub const NO_SOURCE: usize = usize::MAX;
 
+/// Word-wrap rows of lines, valid for one (text change count, tab size, width).
+#[derive(Default)]
+struct WrapCache {
+    key: (u64, usize, usize),
+    rows: std::collections::HashMap<usize, std::rc::Rc<Vec<crate::wrap::Seg>>>,
+}
+
 pub struct Buffer {
     pub id: usize,
     pub path: Option<PathBuf>,
@@ -377,6 +384,9 @@ pub struct Buffer {
     pub crlf: bool,
     pub read_only: bool,
     pub version: i32,
+    /// Counts every change to the text; cached word-wrap rows are dropped when it moves.
+    pub(crate) text_gen: u64,
+    wrap_cache: std::cell::RefCell<WrapCache>,
     pub lsp_dirty: bool,
     /// Edits since the last LSP sync, as (start, end, text) with columns in UTF-16 units.
     pub lsp_changes: Vec<(Pos, Pos, String)>,
@@ -485,6 +495,8 @@ impl Buffer {
             crlf,
             read_only: false,
             version: 1,
+            text_gen: 0,
+            wrap_cache: Default::default(),
             lsp_dirty: false,
             lsp_changes: vec![],
             lsp_full: false,
@@ -982,6 +994,7 @@ impl Buffer {
     }
 
     fn raw_insert(&mut self, pos: Pos, text: &str) -> Pos {
+        self.text_gen += 1;
         if self.hl.wants_edits() {
             // Tell the syntax tree exactly what changed (incremental re-parse).
             let (start, col) = self.byte_offset(pos);
@@ -1019,6 +1032,7 @@ impl Buffer {
     }
 
     fn raw_delete(&mut self, a: Pos, b: Pos) -> String {
+        self.text_gen += 1;
         if a >= b {
             return String::new();
         }
@@ -1741,12 +1755,29 @@ impl Buffer {
         true
     }
 
+    /// The word-wrap rows of `line` at `width` columns (cached: a minified file's one
+    /// line has tens of thousands of rows, asked for many times a frame).
+    pub fn wrap_rows(&self, line: usize, width: usize) -> std::rc::Rc<Vec<crate::wrap::Seg>> {
+        let key = (self.text_gen, self.tab_size, width);
+        let mut c = self.wrap_cache.borrow_mut();
+        if c.key != key || c.rows.len() > 4096 {
+            c.key = key;
+            c.rows.clear();
+        }
+        c.rows
+            .entry(line)
+            .or_insert_with(|| {
+                std::rc::Rc::new(crate::wrap::segments(&self.lines[line], self.tab_size, width))
+            })
+            .clone()
+    }
+
     /// Up/Down by visual rows when lines wrap at `width` columns.
     pub fn move_visual(&mut self, delta: isize, select: bool, width: usize) {
-        use crate::wrap::{col_in_seg, dcol, seg_of, segments};
+        use crate::wrap::{col_in_seg, dcol, seg_of};
         let tab = self.tab_size;
         let c = self.cursor;
-        let segs = segments(&self.lines[c.line], tab, width);
+        let segs = self.wrap_rows(c.line, width);
         let d = dcol(&self.lines[c.line], c.col, tab);
         let i = seg_of(&segs, d);
         // Keep the visual column across consecutive moves.
@@ -1758,7 +1789,7 @@ impl Buffer {
         let mut at_edge = None;
         for _ in 0..delta.unsigned_abs() {
             if delta > 0 {
-                let n = segments(&self.lines[line], tab, width).len();
+                let n = self.wrap_rows(line, width).len();
                 if seg + 1 < n {
                     seg += 1;
                 } else if line + 1 < self.lines.len() {
@@ -1772,14 +1803,14 @@ impl Buffer {
                 seg -= 1;
             } else if line > 0 {
                 line -= 1;
-                seg = segments(&self.lines[line], tab, width).len() - 1;
+                seg = self.wrap_rows(line, width).len() - 1;
             } else {
                 at_edge = Some(Pos::new(0, 0));
                 break;
             }
         }
         let p = at_edge.unwrap_or_else(|| {
-            let segs = segments(&self.lines[line], tab, width);
+            let segs = self.wrap_rows(line, width);
             let g = segs[seg];
             let target = g.start as f32 + vx.saturating_sub(g.indent) as f32;
             Pos::new(
@@ -2609,14 +2640,20 @@ impl Buffer {
 
     pub fn line_matches(&self, m: &crate::search::Matcher, l: usize) -> Vec<(Pos, Pos)> {
         let line = &self.lines[l];
+        // Byte offsets to columns, counting on from the last offset (matches come in
+        // order): counting from the line's start each time is quadratic on long lines.
+        let (mut at_byte, mut at_col) = (0, 0);
+        let mut col = |b: usize| {
+            if b < at_byte {
+                (at_byte, at_col) = (0, 0);
+            }
+            at_col += char_len(&line[at_byte..b]);
+            at_byte = b;
+            at_col
+        };
         m.find_in(line)
             .into_iter()
-            .map(|(s, e)| {
-                (
-                    Pos::new(l, char_len(&line[..s])),
-                    Pos::new(l, char_len(&line[..e])),
-                )
-            })
+            .map(|(s, e)| (Pos::new(l, col(s)), Pos::new(l, col(e))))
             .collect()
     }
 
@@ -2815,6 +2852,39 @@ mod tests {
             text,
             HlCache::new("Plain Text".into()),
         )
+    }
+
+    /// Match columns are char columns, also after multi-byte chars and on a line with
+    /// many matches (counted along the line, not from its start each time).
+    #[test]
+    fn line_matches_are_char_columns() {
+        let b = buf("é x é x\nnone");
+        let m = crate::search::Matcher::new("x", &Default::default()).unwrap();
+        assert_eq!(
+            b.line_matches(&m, 0),
+            [(Pos::new(0, 2), Pos::new(0, 3)), (Pos::new(0, 6), Pos::new(0, 7))]
+        );
+        assert!(b.line_matches(&m, 1).is_empty());
+        let long = "ab".repeat(50_000);
+        let b = buf(&long);
+        let m = crate::search::Matcher::new("b", &Default::default()).unwrap();
+        let ms = b.line_matches(&m, 0);
+        assert_eq!(ms.len(), 50_000);
+        assert_eq!(ms[49_999], (Pos::new(0, 99_999), Pos::new(0, 100_000)));
+    }
+
+    /// Cached wrap rows follow edits, undo, the tab size and the width.
+    #[test]
+    fn wrap_rows_follow_changes() {
+        let mut b = buf("aaaa bbbb cccc dddd");
+        assert_eq!(b.wrap_rows(0, 10).len(), 2);
+        b.goto(Pos::new(0, 19));
+        b.insert_text(" eeee ffff gggg");
+        assert_eq!(*b.wrap_rows(0, 10), crate::wrap::segments(&b.lines[0], b.tab_size, 10));
+        assert_eq!(b.wrap_rows(0, 10).len(), 4);
+        b.undo();
+        assert_eq!(b.wrap_rows(0, 10).len(), 2);
+        assert_eq!(b.wrap_rows(0, 40).len(), 1);
     }
 
     #[test]
