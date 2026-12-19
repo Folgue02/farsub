@@ -461,6 +461,11 @@ pub struct ServerConfig {
     #[serde(default)]
     #[schemars(with = "Option<serde_json::Value>")]
     pub settings: Option<toml::Value>,
+    /// Addresses that aren't files, by scheme, and the request that gets their text
+    /// (sent `{"uri": …}`): `jdt = "java/classFileContents"` lets Goto Definition open a
+    /// class from a library jar. They open as read-only tabs.
+    #[serde(default)]
+    pub contents: HashMap<String, String>,
     #[serde(default)]
     pub install: Option<InstallSpec>,
 }

@@ -663,6 +663,24 @@ impl App {
                 });
             }
             Pending::Definition | Pending::References => {
+                // A definition outside the files (a class in a library jar): ask the server
+                // for its text, if its server file says how.
+                if matches!(pending, Pending::Definition)
+                    && let [(uri, line, character)] = location_uris(&result).as_slice()
+                    && let Some(method) = self.contents_method(cid, uri)
+                {
+                    if let Some(i) = self.buffers.iter().position(|b| b.source_uri.as_ref() == Some(uri)) {
+                        return self.show_contents_at(i, *line, *character);
+                    }
+                    if let Some(c) = self.lsp.clients.get_mut(&cid) {
+                        c.request(
+                            &method,
+                            json!({ "uri": uri }),
+                            Pending::Contents { uri: uri.clone(), line: *line, character: *character },
+                        );
+                    }
+                    return;
+                }
                 let locs = parse_locations(result);
                 if locs.is_empty() {
                     return self.msg("No results");
@@ -950,6 +968,21 @@ impl App {
                 if !update || self.signature.is_some() {
                     self.on_signature_help(buf, pos, open, manual, result);
                 }
+            }
+            Pending::Contents { uri, line, character } => {
+                let text = match &result {
+                    Value::String(s) => s.clone(),
+                    v => v
+                        .get("text")
+                        .or_else(|| v.get("content"))
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_string(),
+                };
+                if text.is_empty() {
+                    return self.msg("The language server has no source for that");
+                }
+                self.open_contents(cid, uri, &text, line, character);
             }
             Pending::WillRename => self.will_rename_answer(cid, req_id, Some(result)),
             Pending::Other => {}
@@ -1325,5 +1358,59 @@ impl App {
                 json!({"textDocument": {"uri": path_to_uri(path)}}),
             );
         }
+    }
+
+    /// The request that gets the text of `uri` from client `cid`'s server, if `uri` isn't a
+    /// file and the server's file names one for its scheme.
+    fn contents_method(&self, cid: usize, uri: &str) -> Option<String> {
+        let (scheme, _) = uri.split_once(':')?;
+        if scheme == "file" {
+            return None;
+        }
+        let c = self.lsp.clients.get(&cid)?;
+        self.config.server(&c.server)?.contents.get(scheme).cloned()
+    }
+
+    /// Show what the server sent for `uri` in a read-only tab, at (line, character).
+    fn open_contents(&mut self, cid: usize, uri: String, text: &str, line: u32, character: u32) {
+        let name = uri
+            .split(['?', '#'])
+            .next()
+            .unwrap_or(&uri)
+            .trim_end_matches('/')
+            .rsplit('/')
+            .next()
+            .unwrap_or("source")
+            .replace("%24", "$");
+        // Highlighted as the server's language.
+        let ext = self
+            .lsp
+            .clients
+            .get(&cid)
+            .and_then(|c| self.config.languages.iter().find(|l| l.name == c.lang))
+            .and_then(|l| l.extensions.first().cloned())
+            .unwrap_or_default();
+        let (syntax, grammar) = self.syntax_for(Some(Path::new(&format!("x.{ext}"))), "");
+        let id = self.next_buf_id;
+        self.next_buf_id += 1;
+        let mut b = Buffer::from_text(id, None, text, crate::highlight::HlCache::new(String::new()));
+        b.read_only = true;
+        b.title = Some(name);
+        b.source_uri = Some(uri);
+        b.hl.reset(syntax, grammar);
+        self.push_jump();
+        let i = self.push_buffer(b);
+        self.show_contents_at(i, line, character);
+    }
+
+    fn show_contents_at(&mut self, i: usize, line: u32, character: u32) {
+        self.push_jump();
+        let pg = self.page;
+        let b = &mut self.buffers[i];
+        let pos = from_lsp(&b.lines, line, character);
+        b.goto(pos);
+        center(b, pg);
+        self.set_cur(i);
+        self.focus = Focus::Editor;
     }
 }

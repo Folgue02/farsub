@@ -91,6 +91,27 @@ pub(super) fn markdown_to_lines(s: &str) -> Vec<String> {
     out
 }
 
+/// Every location in a definition or references answer, files or not: (uri, line, character).
+pub(super) fn location_uris(v: &Value) -> Vec<(String, u32, u32)> {
+    let arr = match v {
+        Value::Array(a) => a.clone(),
+        Value::Null => vec![],
+        o => vec![o.clone()],
+    };
+    arr.into_iter()
+        .filter_map(|l| {
+            if let Ok(loc) = serde_json::from_value::<lt::Location>(l.clone()) {
+                let s = loc.range.start;
+                Some((loc.uri.as_str().to_string(), s.line, s.character))
+            } else {
+                let link = serde_json::from_value::<lt::LocationLink>(l).ok()?;
+                let s = link.target_selection_range.start;
+                Some((link.target_uri.as_str().to_string(), s.line, s.character))
+            }
+        })
+        .collect()
+}
+
 pub(super) fn parse_locations(v: Value) -> Vec<(PathBuf, u32, u32)> {
     let mut out = vec![];
     let arr = match v {

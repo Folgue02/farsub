@@ -9,6 +9,10 @@
   (newline / indent) and close the list. Esc closes it. Arrow keys and Page Up/Down move
   the editor cursor and close the list. Typing more characters refilters the list and
   clears the selection again.
+- **Order** (decided 2026-12-19): items that start with what was typed come first, in
+  the server's own order (`sortText`: it knows what fits here, so typing `UUI` in Java
+  puts `java.util.UUID` before Jackson's and Hibernate's `UUID…` classes); the other
+  items follow by how well they fuzzy-match.
 - Accepting an item also makes its additional edits (a server's auto-import: a new `use`
   line, or an existing one rewritten). The cursor ends right after the completed text:
   lines added above it move it down, edits after it don't move it (fixed 2026-11-24).

@@ -96,6 +96,15 @@
   without code actions shows just those. "No code actions here" when there's nothing at
   all. A diagnostic often sits on the token after the mistake (clangd puts a missing `;`
   on the next line), so the cursor goes on the squiggle.
+- **Sources that aren't files** (decided 2026-12-19): some servers answer Goto
+  Definition with an address of their own (jdtls: `jdt://` for a class in a library jar)
+  and send its text on request. A server file's `[contents]` maps such a scheme to that
+  request (`jdt = "java/classFileContents"`, sent `{"uri": …}`; jdtls also needs
+  `extendedClientCapabilities.classFileContentsSupport` in its initialization options).
+  The text opens in a read-only tab named after the class, highlighted as the server's
+  language, with the caret on the definition; going there again reuses the tab. Hover
+  and definitions inside that tab aren't asked for (it isn't a file the server has
+  open). Not kept between sessions.
 - **Edits that create, rename or delete files** (decided 2026-12-19): a server's edit
   (Rename Symbol, a code action, `workspace/applyEdit`) is applied step by step in its
   order. Text edits go into the files' tabs (opened as needed, left unsaved, as before);

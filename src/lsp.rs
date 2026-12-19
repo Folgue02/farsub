@@ -31,6 +31,9 @@ pub enum Pending {
     /// `update`: asked again because the caret moved (dropped if the popup closed since).
     SignatureHelp { buf: usize, pos: Pos, open: Option<Pos>, manual: bool, update: bool },
     ResolveAction { buf: usize },
+    /// The text of an address that isn't a file (`ServerConfig::contents`), to show at a
+    /// position.
+    Contents { uri: String, line: u32, character: u32 },
     /// workspace/willRenameFiles for the move in `App::file_move`.
     WillRename,
     Other,

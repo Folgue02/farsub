@@ -7867,3 +7867,215 @@ fn jdtls_moves_and_renames_classes() {
     assert!(read(&pkg.join("model/Memo.java")).contains("public class Memo"));
     assert!(read(&pkg.join("NoteRepository.java")).contains("Memo"));
 }
+
+/// The Java checklist with jdtls, in a copy of notes-api (a Spring Boot project with
+/// Lombok): every item is tried and reported, then the test fails if any failed.
+/// `FARSUB_JAVA_PROJECT=/path/to/copy FARSUB_JDTLS=/path/to/launch-jdtls cargo test java_checklist -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn java_checklist_with_jdtls() {
+    use crate::commands::Command as C;
+    let d = PathBuf::from(std::env::var("FARSUB_JAVA_PROJECT").expect("FARSUB_JAVA_PROJECT"));
+    let jdtls = std::env::var("FARSUB_JDTLS").expect("FARSUB_JDTLS");
+    let pkg = d.join("src/main/java/dev/farsub/notes");
+    let (note, ctl) = (pkg.join("Note.java"), pkg.join("NoteController.java"));
+    let mut cfg = test_config(&d);
+    cfg.merge_str(&format!(
+        r#"
+        [[languages]]
+        name = "java"
+        extensions = ["java"]
+        servers = ["jdtls_here"]
+        [[servers]]
+        name = "jdtls_here"
+        command = "{jdtls}"
+        root_markers = ["pom.xml"]
+        [servers.initialization_options.extendedClientCapabilities]
+        classFileContentsSupport = true
+        [servers.contents]
+        jdt = "java/classFileContents"
+        "#
+    ))
+    .unwrap();
+    let gui = Gui::headless(d.clone(), cfg);
+    let mut h = Harness::builder()
+        .with_size(egui::Vec2::new(1200.0, 720.0))
+        .with_accessibility_check(false)
+        .wgpu()
+        .build_ui_state(|ui, g: &mut Gui| g.frame(ui), gui);
+    steps(&mut h, 2);
+    let mut results: Vec<(&str, bool, String)> = vec![];
+    // Open `path` with the caret on the `nth` (0-based) `needle` in it (+ `off` chars).
+    let at = |h: &mut Harness<'static, Gui>, path: &Path, needle: &str, off: usize| {
+        let app = &mut h.state_mut().app;
+        let i = app.open_file(path, true).unwrap();
+        let b = &mut app.buffers[i];
+        let (line, col) = b
+            .lines
+            .iter()
+            .enumerate()
+            .find_map(|(l, s)| s.find(needle).map(|c| (l, crate::editor::char_len(&s[..c]))))
+            .unwrap_or_else(|| panic!("{needle} not in {}", path.display()));
+        b.goto(Pos::new(line, col + off));
+        steps(h, 1);
+    };
+    let errors = |g: &Gui, p: &Path| -> Vec<String> {
+        g.app
+            .diagnostics
+            .get(p)
+            .map(|v| v.iter().filter(|d| d.severity == 1).map(|d| d.message.clone()).collect())
+            .unwrap_or_default()
+    };
+    let cur_path = |g: &Gui| g.app.buf().and_then(|b| b.path.clone());
+
+    h.state_mut().app.open_file(&ctl, true);
+    assert!(wait(&mut h, 120, |g| g.app.lsp.clients.values().any(|c| c.ready)), "jdtls didn't start");
+    // Indexing: until the server has been quiet for 5 s.
+    let mut quiet = Instant::now();
+    let start = Instant::now();
+    while quiet.elapsed() < Duration::from_secs(5) && start.elapsed() < Duration::from_secs(300) {
+        steps(&mut h, 1);
+        if h.state().app.lsp.clients.values().any(|c| c.progress.is_some()) {
+            quiet = Instant::now();
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    eprintln!("indexed in {:?}", start.elapsed());
+
+    // 1. Lombok: setters and builders it generates aren't errors.
+    wait(&mut h, 20, |g| g.app.diagnostics.contains_key(&ctl));
+    let e = errors(h.state(), &ctl);
+    results.push(("no errors from Lombok members", e.is_empty(), format!("{e:?}")));
+
+    // 2. Hover on a Lombok setter.
+    at(&mut h, &ctl, "setId", 1);
+    h.state_mut().app.run(C::Hover);
+    let ok = wait(&mut h, 15, |g| g.app.hover.is_some());
+    let txt = h.state().app.hover.as_ref().map(|x| x.lines.join(" ")).unwrap_or_default();
+    results.push(("hover on a Lombok setter", ok && txt.contains("setId"), txt.chars().take(100).collect()));
+    h.state_mut().app.hover = None;
+
+    // 3. Definition of a Lombok setter goes to Note.java.
+    at(&mut h, &ctl, "setId", 1);
+    h.state_mut().app.run(C::GotoDefinition);
+    let ok = wait(&mut h, 15, |g| cur_path(g).as_deref() == Some(note.as_path()));
+    results.push(("definition of a Lombok setter", ok, format!("{:?} {:?}", cur_path(h.state()), h.state().app.status.as_ref().map(|s| &s.0))));
+
+    // 4. Definition in the project.
+    at(&mut h, &ctl, "NoteRepository notes", 1);
+    h.state_mut().app.run(C::GotoDefinition);
+    let repo = pkg.join("NoteRepository.java");
+    let ok = wait(&mut h, 15, |g| cur_path(g).as_deref() == Some(repo.as_path()));
+    results.push(("definition in the project", ok, format!("{:?}", cur_path(h.state()))));
+
+    // 5. Definition into a library jar.
+    at(&mut h, &ctl, "ResponseStatusException(", 1);
+    h.state_mut().app.run(C::GotoDefinition);
+    let ok = wait(&mut h, 20, |g| {
+        g.app.buf().is_some_and(|b| b.lines.iter().any(|l| l.contains("class ResponseStatusException")))
+    });
+    results.push((
+        "definition into a library jar",
+        ok,
+        format!("{:?} {:?}", h.state().app.buf().map(|b| b.name()), h.state().app.status.as_ref().map(|s| &s.0)),
+    ));
+
+    // 6. Find references of the Note class.
+    at(&mut h, &note, "class Note", 7);
+    h.state_mut().app.run(C::FindReferences);
+    let ok = wait(&mut h, 20, |g| matches!(&g.app.modal, Some(Modal::Palette(p)) if p.title.contains("references")));
+    let title = match &h.state().app.modal {
+        Some(Modal::Palette(p)) => p.title.clone(),
+        _ => format!("{:?}", h.state().app.status.as_ref().map(|s| &s.0)),
+    };
+    results.push(("find references", ok, title));
+    h.state_mut().app.modal = None;
+
+    // 7. Completion adds the import.
+    at(&mut h, &ctl, "notes.deleteById(id);", 0);
+    press(&mut h, Modifiers::NONE, Key::End);
+    press(&mut h, Modifiers::NONE, Key::Enter);
+    typ(&mut h, "UUI");
+    h.state_mut().app.run(C::Completion);
+    let ok = wait(&mut h, 15, |g| {
+        g.app.completion.as_ref().is_some_and(|c| c.shown.iter().any(|&i| c.items[i].label.starts_with("UUID")))
+    });
+    let mut detail = String::new();
+    let first = h.state().app.completion.as_ref().and_then(|c| c.shown.first().map(|&i| c.items[i].label.clone()));
+    results.push(("completion ranks java.util.UUID first", first.as_deref().is_some_and(|l| l.contains("java.util")), format!("{first:?}")));
+    if ok {
+        let app = &mut h.state_mut().app;
+        let c = app.completion.as_mut().unwrap();
+        let pos = c.shown.iter().position(|&i| {
+            let it = &c.items[i];
+            it.label.starts_with("UUID") && (it.detail.contains("java.util") || it.label.contains("java.util"))
+        });
+        detail = c.shown.iter().take(5).map(|&i| format!("{} [{}]", c.items[i].label, c.items[i].detail)).collect::<Vec<_>>().join("; ");
+        c.sel = pos.or(Some(0));
+        app.comp_accept_for_test();
+        steps(&mut h, 3);
+    }
+    // jdtls may send the import as additional edits or with completionItem/resolve.
+    let ok2 = wait(&mut h, 10, |g| g.app.buf().is_some_and(|b| b.lines.iter().any(|l| l == "import java.util.UUID;")));
+    results.push(("completion adds the import", ok && ok2, detail));
+
+    // 8. Code actions: organize imports removes the unused UUID import again.
+    let app = &mut h.state_mut().app;
+    let b = app.buf_mut().unwrap();
+    let l = b.lines.iter().position(|l| l.trim() == "UUI" || l.trim().starts_with("UUID")).unwrap();
+    b.goto(Pos::new(l, 0));
+    b.cursor = Pos::new(l, 0);
+    let len = crate::editor::char_len(&b.lines[l]);
+    b.apply_edits(vec![(Pos::new(l, 0), Pos::new(l, len), String::new())]);
+    at(&mut h, &ctl, "import java.util.UUID;", 0);
+    std::thread::sleep(Duration::from_secs(2));
+    steps(&mut h, 2);
+    h.state_mut().app.run(C::CodeActions);
+    let ok = wait(&mut h, 15, |g| matches!(&g.app.modal, Some(Modal::Palette(p)) if !p.items.is_empty() && !p.loading));
+    let mut labels = vec![];
+    if let Some(Modal::Palette(p)) = &mut h.state_mut().app.modal {
+        labels = p.items.iter().map(|i| i.label.clone()).collect();
+        if let Some(si) = p.shown.iter().position(|(i, _)| p.items[*i].label.to_lowercase().contains("organize imports")) {
+            p.sel = si;
+        }
+    }
+    press(&mut h, Modifiers::NONE, Key::Enter);
+    let ok2 = wait(&mut h, 15, |g| g.app.buf().is_some_and(|b| !b.lines.iter().any(|l| l.contains("java.util.UUID"))));
+    results.push(("code actions (organize imports)", ok && ok2, labels.join(" | ").chars().take(160).collect()));
+
+    // 9. Format Document fixes indentation.
+    at(&mut h, &ctl, "notes.deleteById(id);", 0);
+    let app = &mut h.state_mut().app;
+    let b = app.buf_mut().unwrap();
+    let l = b.cursor.line;
+    let len = crate::editor::char_len(&b.lines[l]);
+    b.apply_edits(vec![(Pos::new(l, 0), Pos::new(l, len), "notes.deleteById(  id );".into())]);
+    app.run(C::Format);
+    let ok = wait(&mut h, 15, |g| g.app.buf().is_some_and(|b| b.lines[l] == "        notes.deleteById(id);"));
+    results.push(("format document", ok, h.state().app.buf().map(|b| b.lines[l].clone()).unwrap_or_default()));
+
+    // 10. An unsaved edit in one file is seen in another: add a field to Note (not saved),
+    // use its Lombok getter in the controller.
+    at(&mut h, &note, "private String body;", 0);
+    let app = &mut h.state_mut().app;
+    let b = app.buf_mut().unwrap();
+    let l = b.cursor.line;
+    b.apply_edits(vec![(Pos::new(l + 1, 0), Pos::new(l + 1, 0), "    private String tag;\n".into())]);
+    steps(&mut h, 2);
+    at(&mut h, &ctl, "note.setId(null);", 0);
+    let app = &mut h.state_mut().app;
+    let b = app.buf_mut().unwrap();
+    let l = b.cursor.line;
+    b.apply_edits(vec![(Pos::new(l + 1, 0), Pos::new(l + 1, 0), "        note.setTag(note.getTag());\n".into())]);
+    steps(&mut h, 2);
+    std::thread::sleep(Duration::from_secs(4));
+    steps(&mut h, 3);
+    let ok = wait(&mut h, 20, |g| g.app.diagnostics.contains_key(&ctl) && errors(g, &ctl).is_empty());
+    results.push(("unsaved edits seen in another file", ok, format!("{:?}", errors(h.state(), &ctl))));
+
+    eprintln!("\nJava checklist:");
+    for (name, ok, info) in &results {
+        eprintln!("  {} {name}  — {info}", if *ok { "PASS" } else { "FAIL" });
+    }
+    assert!(results.iter().all(|r| r.1), "some checks failed");
+}

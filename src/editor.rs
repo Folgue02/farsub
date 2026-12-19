@@ -426,6 +426,9 @@ pub struct Buffer {
     pub results: Option<Box<crate::search::Results>>,
     /// Set on an HTTP response tab: the id of the `.http` file's buffer it answers.
     pub response_of: Option<usize>,
+    /// Set on a read-only tab showing what a language server sent for an address that
+    /// isn't a file (a class in a library jar): that address.
+    pub source_uri: Option<String>,
     /// Pinned tab: drawn icon-only at the start of its group's strip, skipped by
     /// Close Other Tabs / Close Tabs to the Right.
     pub pinned: bool,
@@ -521,6 +524,7 @@ impl Buffer {
             title: None,
             results: None,
             response_of: None,
+            source_uri: None,
             pinned: false,
             term: None,
             pomodoro: false,
