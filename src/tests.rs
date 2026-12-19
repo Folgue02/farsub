@@ -7402,3 +7402,45 @@ args = ["-c", "printf 'warning: see src/lib.rs:3:5 for details\n'; exit 0"]
     assert_eq!(b.cursor, crate::editor::Pos::new(2, 4));
     assert_eq!(h.state().app.focus, Focus::Editor);
 }
+
+/// Names wider than the sidebar can be scrolled to sideways (trackpad or Shift+wheel),
+/// as far as the widest row shown and no further; when nothing is too wide, it doesn't move.
+#[test]
+fn sidebar_scrolls_sideways_to_long_names() {
+    let long = format!("{}.java", "VeryLongSpringBootControllerName".repeat(4));
+    let d = project("sidescroll", &[(long.as_str(), "x\n"), ("a.txt", "x\n")]);
+    let proj = || crate::project::Project::from_folders(vec![d.clone()]);
+    let mut h = project_harness(proj(), test_config(&d));
+    steps(&mut h, 3);
+    let wheel = |h: &mut Harness<'static, Gui>, dx: f32| {
+        h.event(Event::PointerMoved(egui::Pos2::new(60.0, 120.0)));
+        h.event(Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::Vec2::new(dx, 0.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Trackpad,
+            modifiers: Modifiers::NONE,
+        });
+        steps(h, 12);
+    };
+    wheel(&mut h, -200.0);
+    let x1 = h.state().side_px_x;
+    assert!(x1 > 100.0, "scrolled sideways: {x1}");
+    // Far past the end: stops at the widest row.
+    for _ in 0..10 {
+        wheel(&mut h, -2000.0);
+    }
+    let end = h.state().side_px_x;
+    let w = h.state().app.sidebar_width;
+    assert!(end > x1 && end < long.len() as f32 * 12.0, "{end} (sidebar {w})");
+    shot(&mut h, "sidebar_scrolled_sideways");
+    // And back.
+    wheel(&mut h, 100_000.0);
+    assert_eq!(h.state().side_px_x, 0.0);
+    // Wide enough for every name: no sideways scrolling.
+    let _ = std::fs::remove_file(d.join(&long));
+    h.state_mut().app.run(crate::commands::Command::RefreshSidebar);
+    steps(&mut h, 5);
+    wheel(&mut h, -500.0);
+    assert_eq!(h.state().side_px_x, 0.0);
+}

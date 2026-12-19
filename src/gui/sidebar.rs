@@ -65,6 +65,16 @@ impl Gui {
             self.last_tree_sel = Some(t.sel);
         }
         let resp = ui.interact(list, Id::unique("sidebar"), Sense::click());
+        // Sideways (trackpad, Shift+wheel): long names and deep folders.
+        let max_x = |content: f32| (content - list.width()).max(0.0);
+        if resp.hovered() {
+            let dx = ui.ctx().input(|i| i.smooth_scroll_delta.x);
+            if dx != 0.0 {
+                self.side_px_x = (self.side_px_x - dx).clamp(0.0, max_x(self.side_content_w));
+            }
+        }
+        let sx = self.side_px_x;
+        let mut content_w: f32 = 0.0;
         if resp.hovered() {
             let dy = ui.ctx().input(|i| i.smooth_scroll_delta.y);
             if dy != 0.0 {
@@ -143,7 +153,7 @@ impl Gui {
                     c.accent,
                 );
             }
-            let x = list.left() + 12.0 + n.depth as f32 * 14.0;
+            let x = list.left() + 12.0 + n.depth as f32 * 14.0 - sx;
             if n.is_dir {
                 disclosure(
                     &row_clip,
@@ -187,16 +197,18 @@ impl Gui {
                 ui_font.clone(),
                 fade(col),
             );
+            let mut right = name_r.right();
             if n.is_dir && t.is_loading(&n.path) {
                 // A slow (network) folder still being listed.
-                row_clip.text(
+                right = row_clip.text(
                     Pos2::new(name_r.right() + 8.0, full.center().y),
                     Align2::LEFT_CENTER,
                     "loading…",
                     FontId::proportional(11.5),
                     fade(c.dim),
-                );
+                ).right();
             }
+            content_w = content_w.max(right + sx - list.left() + 12.0);
             if i == t.sel {
                 self.sidebar_sel_px = Some(Pos2::new(rr.left() + 24.0, rr.bottom()));
             }
@@ -204,6 +216,9 @@ impl Gui {
             y += h;
             i += 1;
         }
+        // Rows that got narrower (a folder closed, the sidebar widened) pull the view back.
+        self.side_content_w = content_w;
+        self.side_px_x = self.side_px_x.min(max_x(content_w));
         if t.nodes.is_empty() {
             let clip = p.with_clip_rect(list);
             let lines: &[&str] = if self.app.project.folders.is_empty() {
