@@ -7276,3 +7276,31 @@ fn press_release(h: &mut Harness<'static, Gui>, pos: egui::Pos2) {
     }
     h.step();
 }
+
+/// Typing in the app: Enter after a braceless `if` indents its statement, the next Enter
+/// goes back out, a typed `}` lines up with its block. `smart_indent = false` keeps the
+/// line's indentation instead.
+#[test]
+fn smart_indent_while_typing() {
+    let d = project("smartindent", &[("A.java", "class A {\n    void f() {\n")]);
+    let mut h = harness(&d);
+    h.state_mut().app.open_file(&d.join("A.java"), true);
+    steps(&mut h, 2);
+    h.state_mut().app.buf_mut().unwrap().goto(crate::editor::Pos::new(2, 0));
+    typ(&mut h, "        if (a)");
+    press(&mut h, Modifiers::NONE, Key::Enter);
+    typ(&mut h, "x();");
+    press(&mut h, Modifiers::NONE, Key::Enter);
+    typ(&mut h, "y();");
+    press(&mut h, Modifiers::NONE, Key::Enter);
+    typ(&mut h, "}");
+    assert_eq!(
+        h.state().app.buf().unwrap().text(),
+        "class A {\n    void f() {\n        if (a)\n            x();\n        y();\n    }"
+    );
+    // Off: Enter keeps the line's indentation.
+    h.state_mut().app.config.editor.smart_indent = false;
+    h.state_mut().app.buf_mut().unwrap().goto(crate::editor::Pos::new(3, 16));
+    press(&mut h, Modifiers::NONE, Key::Enter);
+    assert_eq!(h.state().app.buf().unwrap().lines[4], "            ");
+}

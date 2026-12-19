@@ -42,7 +42,9 @@ impl App {
         // Movement, selection and deletion keys are keymap commands (handled above via
         // run → run_editor → Buffer::apply_motion). Only structural keys remain here.
         let trim_ws = self.config.editor.trim_automatic_white_space;
+        let smart = self.config.editor.smart_indent;
         let Some(b) = self.buf_mut() else { return };
+        b.smart_indent = smart;
         let typed: Option<char> = None;
         match k.code {
             KeyCode::Enter => b.each(|b| b.newline(trim_ws)),
@@ -99,7 +101,9 @@ impl App {
     }
 
     pub(super) fn editor_text(&mut self, c: char) {
+        let smart = self.config.editor.smart_indent;
         let Some(b) = self.buf_mut() else { return };
+        b.smart_indent = smart;
         if b.read_only {
             return;
         }
@@ -215,6 +219,10 @@ impl App {
         }
         let page = self.page;
         let wrap = self.wrap_cols;
+        let smart = self.config.editor.smart_indent;
+        if let Some(b) = self.buf_mut() {
+            b.smart_indent = smart;
+        }
         if let Some(b) = self.buf_mut()
             && b.apply_motion(cmd, page, wrap)
         {

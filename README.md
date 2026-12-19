@@ -420,8 +420,23 @@ settings as `font_face`), Esc goes back. **Preferences › UI Font…** does the
 font of the sidebar, menus, panels and Markdown preview (`ui_font`); by default it is your
 system's own font. **Preferences › Color Theme…** works the same way.
 
-Pressing Enter on a line that holds only indentation leaves that line empty, so blank lines
-don't keep trailing spaces (`trim_automatic_white_space = false` turns that off).
+Blank lines keep their indentation, so going back to one puts the caret at its level. With
+`trim_automatic_white_space = true`, pressing Enter on a line that holds only indentation
+leaves that line empty instead, so blank lines don't keep trailing spaces.
+
+Enter puts the caret at the indentation the code calls for: one level in after a braceless
+`if (…)`, and back out after its statement; back to the statement's level after a call or
+condition split over several lines; one level in after a line ending in an operator or a
+`case …:` label; and Python's blocks. A `}`, `)` or `]` typed at the start of a line lines up
+with the line that opened it, and Python's `else:`/`elif`/`except`/`finally` with their `if`
+or `try`. This works in the C family, Java, C#, JavaScript/TypeScript, Kotlin, Rust, Go,
+Swift, CSS, JSON, LakeScript, Python and more, and also for Cmd+Enter / Cmd+Shift+Enter (a new
+line below or above). Tab at the start of a line (or on an empty one) jumps straight to the
+level the line belongs at, then adds one level per press as usual (not in Python, where it
+stays one level per press). Typing on an empty line (or pressing Enter there) puts the text at
+the line's level, not at column 0. Moving lines up or down (Alt+Up/Down) re-indents them to
+the level of wherever they land; moving them back restores the file exactly.
+`smart_indent = false` turns all of this off.
 
 ## Terminal
 

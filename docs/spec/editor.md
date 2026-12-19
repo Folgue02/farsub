@@ -61,10 +61,69 @@
   weight axis (San Francisco). Variable fonts also get their optical size set to text
   size (San Francisco's default is a display size). A family with neither has no bold.
   Select Color Theme now also keeps the chosen theme in the settings file.
-- **Trailing spaces on blank lines** (`trim_automatic_white_space`, default on):
+- **Trailing spaces on blank lines** (`trim_automatic_white_space`, default off since
+  2026-12-18: blank lines keep their indentation, so going back to one puts the caret at
+  its level; it was on before):
   Enter on a line holding only indentation empties that line (the new line
   still gets the indentation), so blank lines between blocks don't keep spaces. Moving
   the cursor off such a line without pressing Enter leaves it as it is.
+- **Smart indentation** (`smart_indent`, default on; decided 2026-12-18: the caret is
+  always at the right level, but whole blocks are never reformatted as you type). Enter takes the new line's indentation from the code's
+  structure, not from the line above (src/indent.rs reads the text before the caret as
+  tokens, skipping comments and strings, and matches its brackets):
+  - after an opening bracket: one level in from the line its statement starts on (so a
+    condition split over lines still indents its block from the `if`);
+  - after a braceless `if (…)`, `for (…)`, `while (…)`, `foreach`/`using`/`lock (…)`,
+    `else` or `do`: one level in; after the statement that ends it, back to the header's
+    level (nested ones back to the outermost), as after any finished statement: the
+    level of the line it started on. Brace blocks keep their own level, even when it
+    isn't one unit;
+  - after a line ending in an operator (`=`, `+`, `-`, `*`, `/`, `%`, `&&`, `||`, `=>`,
+    `->`; not `++`, `--`, `.*`): one level in; on a line starting with an operator or `.`
+    (a method chain): that line's level;
+  - after `case …:` / `default:` (and C++ `public:` etc.): one level in. Commas end the
+    items of a brace block (match arms, enum variants, object members);
+  - Enter in a comment or string keeps the line's indentation; Enter in the line's
+    indentation (nothing before the caret) works as before. Text after the caret moves
+    down without its leading spaces, and a closing bracket there lines up with its
+    opener's line.
+  Typing lines up: a `}`, `)` or `]` first on its line goes to the level of its opener's
+  statement; a `{` alone on a line (braces on their own line) to its statement's;
+  `case …:` / `default:` to the other cases' level (the first one is one level in from
+  the switch, or at the switch's level in Go and Swift). Each is one undo step with
+  the keystroke. Insert Line After (Cmd+Enter) indents its new line as Enter at the end
+  of the current line would (on a signature line: the body's level), Insert Line Before
+  as Enter at the end of the line above (added 2026-12-18).
+  **Tab** with the caret in a line's indentation (column 0, an empty line, before its
+  first character) moves the line straight to the level it belongs at, when it is less
+  indented than that: where Enter at the end of the line above would put it, or for a
+  line starting with `}`/`)`/`]`, `{` or `case …:`, where typing that would. At or past
+  that level, Tab adds one level as before; Tab never takes indentation away. Not in
+  Python or Starlark (decided 2026-12-18): a line after a block may belong in it or after
+  it, which only the writer knows, so Tab stays one level per press there.
+  **Blank lines** emptied by `trim_automatic_white_space` (Enter twice leaves the first
+  one empty) act as if they held their indentation: typing a character there first moves
+  the line to the level it belongs at (as Tab would), and Enter there starts the new line
+  at that level. Not in Python (same reason as Tab), not for a C-family `#` (directives
+  stay at column 0); one undo step with the keystroke (added 2026-12-18).
+  **Move Line Up / Down** (Alt+Up/Down; Ctrl+Shift+Up/Down off macOS) re-indents the
+  moved lines at each step to the level their first non-blank line belongs at where it
+  lands (the Tab rule), shifting the block together so its lines keep their indentation
+  relative to each other; blank lines are left alone. Only the moved lines change: the
+  line they swap with keeps its indentation (decided 2026-12-18), which makes a move
+  reversible: moving a line there and back always gives the file back as it was (a test
+  checks every line, distance and direction in sample files). Not in Python (the Tab
+  reason); with the caret and selection following their text.
+  Python (and Starlark): `:` opens a block; `return`, `pass`, `break`, `continue`,
+  `raise` close one; inside brackets or after a `\` continuation, one level in from the
+  statement; and `else:`, `elif …:`, `except …:`, `finally:` line up with their `if`,
+  `for`, `while` or `try` when the colon is typed.
+  Languages: C, C++, CUDA, GLSL, C#, Java, JavaScript, JSX, TypeScript, TSX, PHP, Dart,
+  Groovy, Kotlin, Scala, Solidity, Zig, LakeScript (braceless bodies too); Rust, Go, Swift, WGSL,
+  Odin, Protobuf, Prisma, KDL, JSON, JSONC, CSS, SCSS, Less, Terraform, GraphQL
+  (brackets, statements, continuations); Python, Starlark. Others keep the plain rule:
+  the line's indentation, one level more after `{`, `(`, `[`. Not handled: Ruby/Lua/
+  shell-style `end` blocks, HTML/XML, YAML.
 
 - **Mouse selection** (decided 2026-11-18, as in VS Code): the caret goes
   where the button went down, so a drag can start on a line's first character. Double-

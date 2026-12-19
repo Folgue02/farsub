@@ -57,6 +57,10 @@ pub struct EditorConfig {
     pub git_gutter: bool,
     /// Highlight the bracket matching the one at the cursor.
     pub match_brackets: bool,
+    /// Enter indents by the code's structure (a braceless `if` body, the end of a
+    /// statement, Python blocks) and closing brackets line up with their opener as they're
+    /// typed. Off: Enter keeps the line's indentation (one level more after an opener).
+    pub smart_indent: bool,
     /// Enter on a line holding only indentation empties it.
     pub trim_automatic_white_space: bool,
     /// Format with the language server before saving (Cmd+S).
@@ -118,10 +122,11 @@ impl Default for EditorConfig {
             animations: true,
             reveal_opened_file: true,
             indent_guides: true,
+            smart_indent: true,
             highlight_current_line: false,
             git_gutter: true,
             match_brackets: true,
-            trim_automatic_white_space: true,
+            trim_automatic_white_space: false,
             format_on_save: false,
             trim_trailing_whitespace: false,
             insert_final_newline: false,
@@ -1097,8 +1102,14 @@ highlight_current_line = false
 git_gutter = true
 # Highlight the bracket matching the one at the cursor.
 match_brackets = true
+# Enter puts the caret where the code's structure says (back out after a braceless if's
+# statement, after a statement split over lines, Python blocks), and a closing bracket or
+# case label typed first on a line lines up. false: Enter keeps the line's indentation.
+smart_indent = true
 # Pressing Enter on a line that holds only indentation leaves it empty (no trailing spaces).
-trim_automatic_white_space = true
+# Off by default: blank lines keep their indentation, so the caret is at the right level
+# when you come back to them.
+trim_automatic_white_space = false
 # Format the file with its language server when saving it.
 format_on_save = false
 # When saving: remove spaces and tabs at the ends of lines, and end the file with a line

@@ -387,6 +387,8 @@ pub struct Buffer {
     pub lang: Option<String>,
     pub hl: HlCache,
     pub indent_unit: String,
+    /// Enter and typed brackets follow the code's structure (`smart_indent`; see indent.rs).
+    pub smart_indent: bool,
     pub comment: Option<String>,
     /// Block comment markers, for Toggle Comment when there's no line comment.
     pub block_comment: Option<(String, String)>,
@@ -490,6 +492,7 @@ impl Buffer {
             lang,
             hl,
             indent_unit,
+            smart_indent: true,
             comment,
             block_comment: None,
             indent_detected,
@@ -1222,6 +1225,16 @@ impl Buffer {
             return;
         }
         self.delete_selection();
+        // Typing on a blank line that is less indented than it belongs (an empty line
+        // between statements): the line goes to its level first.
+        if !c.is_whitespace()
+            && !crate::indent::Lang::of(self.lang.as_deref()).is_some_and(|l| l.column_zero(c))
+            && let Some(t) = self.blank_line_target()
+        {
+            let l = self.cursor.line;
+            self.delete(Pos::new(l, 0), Pos::new(l, self.line_len(l)));
+            self.cursor = self.insert(Pos::new(l, 0), &t);
+        }
         let next = self.char_at(self.cursor);
         let prev = self.char_before(self.cursor);
         // Type over an auto-inserted closing char.
@@ -1243,7 +1256,35 @@ impl Buffer {
             }
         }
         self.cursor.col += 1;
+        self.reindent_typed(c);
         self.commit(before, true);
+    }
+
+    /// A typed character that belongs at a set indentation (a closing bracket first on
+    /// its line, `case …:`, Python's `else:`) moves its line there (indent.rs).
+    fn reindent_typed(&mut self, c: char) {
+        if !matches!(c, '}' | ')' | ']' | '{' | ':') || !self.smart_indent {
+            return;
+        }
+        let Some(lang) = crate::indent::Lang::of(self.lang.as_deref()) else {
+            return;
+        };
+        let l = self.cursor.line;
+        let Some(want) = crate::indent::typed(
+            &self.lines,
+            l,
+            self.cursor.col,
+            c,
+            lang,
+            &self.indent_unit,
+            self.tab_size,
+        ) else {
+            return;
+        };
+        let have = char_len(&crate::indent::leading(&self.lines[l]));
+        self.delete(Pos::new(l, 0), Pos::new(l, have));
+        self.insert(Pos::new(l, 0), &want);
+        self.cursor.col = self.cursor.col.max(have) - have + char_len(&want);
     }
 
     pub fn insert_text(&mut self, text: &str) {
@@ -1263,6 +1304,10 @@ impl Buffer {
         }
         let before = self.begin();
         self.delete_selection();
+        if self.smart_tab() {
+            self.commit(before, true);
+            return;
+        }
         let unit = if self.indent_unit == "\t" {
             "\t".to_string()
         } else {
@@ -1284,11 +1329,28 @@ impl Buffer {
         self.delete_selection();
         let l = self.cursor.line;
         let blank = self.lines[l].chars().all(|c| c == ' ' || c == '\t');
+        // On a blank line left less indented than it belongs (emptied by an earlier Enter):
+        // the new line starts at the level the blank one belongs at.
+        if blank
+            && self.cursor.col == self.line_len(l)
+            && let Some(t) = self.blank_line_target()
+        {
+            if trim_ws {
+                self.delete(Pos::new(l, 0), self.cursor);
+            }
+            self.cursor = self.insert(Pos::new(l, self.line_len(l)), &format!("\n{t}"));
+            self.commit(before, false);
+            return;
+        }
         if trim_ws && blank && !self.lines[l].is_empty() && self.cursor.col == self.line_len(l) {
             // Its indentation still carries to the new line below.
             let indent = self.lines[l].clone();
             self.delete(Pos::new(l, 0), self.cursor);
             self.cursor = self.insert(Pos::new(l, 0), &format!("\n{indent}"));
+            self.commit(before, false);
+            return;
+        }
+        if self.smart_newline() {
             self.commit(before, false);
             return;
         }
@@ -1316,6 +1378,96 @@ impl Buffer {
         self.commit(before, false);
     }
 
+    /// The caret is at the end of a blank line that is less indented than the level it
+    /// belongs at (indent.rs; not in Python): that level.
+    fn blank_line_target(&self) -> Option<String> {
+        let lang = self.smart_indent.then(|| crate::indent::Lang::of(self.lang.as_deref())).flatten()?;
+        let l = self.cursor.line;
+        let text = &self.lines[l];
+        if !text.chars().all(|c| c == ' ' || c == '\t') || self.cursor.col != char_len(text) {
+            return None;
+        }
+        let target = crate::indent::line_target(&self.lines, l, lang, &self.indent_unit)?;
+        (self.indent_str_width(&target) > self.indent_str_width(text)).then_some(target)
+    }
+
+    /// Display width of indentation (tabs count `tab_size`).
+    fn indent_str_width(&self, s: &str) -> usize {
+        s.chars().map(|c| if c == '\t' { self.tab_size.max(1) } else { 1 }).sum()
+    }
+
+    /// Tab with the caret in a line's indentation, in a language with smart rules (not
+    /// Python): the line goes straight to the level it belongs at (indent.rs), when it is
+    /// less indented than that. False to indent one level as usual.
+    fn smart_tab(&mut self) -> bool {
+        let Some(lang) = self.smart_indent.then(|| crate::indent::Lang::of(self.lang.as_deref())).flatten() else {
+            return false;
+        };
+        let l = self.cursor.line;
+        let lead = crate::indent::leading(&self.lines[l]);
+        if self.cursor.col > char_len(&lead) {
+            return false;
+        }
+        let Some(target) = crate::indent::line_target(&self.lines, l, lang, &self.indent_unit) else {
+            return false;
+        };
+        if self.indent_str_width(&target) <= self.indent_str_width(&lead) {
+            return false;
+        }
+        self.delete(Pos::new(l, 0), Pos::new(l, char_len(&lead)));
+        self.insert(Pos::new(l, 0), &target);
+        self.cursor = Pos::new(l, char_len(&target));
+        true
+    }
+
+    /// Enter by the language's structure (indent.rs), when it has rules and the caret is
+    /// past the line's indentation. The text after the caret moves down without its
+    /// leading spaces; a closing bracket there lines up with its opener's line.
+    fn smart_newline(&mut self) -> bool {
+        let Some(lang) = self.smart_indent.then(|| crate::indent::Lang::of(self.lang.as_deref())).flatten() else {
+            return false;
+        };
+        let c = self.cursor;
+        let left: String = self.lines[c.line].chars().take(c.col).collect();
+        if left.trim().is_empty() {
+            return false;
+        }
+        let unit = self.indent_unit.clone();
+        let Some(indent) = crate::indent::enter(&self.lines, c.line, c.col, lang, &unit) else {
+            return false;
+        };
+        // Spaces before the caret and after it go: the line doesn't end in them, and
+        // the moved text starts at its new indentation.
+        let trail = left.chars().rev().take_while(|c| *c == ' ' || *c == '\t').count();
+        let lead = self.lines[c.line]
+            .chars()
+            .skip(c.col)
+            .take_while(|c| *c == ' ' || *c == '\t')
+            .count();
+        let from = Pos::new(c.line, c.col - trail);
+        self.delete(from, Pos::new(c.line, c.col + lead));
+        let next = self.char_at(from);
+        let prev = left.trim_end().chars().last();
+        let closer = matches!(next, Some('}' | ')' | ']'));
+        let close_indent = closer
+            .then(|| crate::indent::closing(&self.lines, from.line, from.col, lang))
+            .flatten();
+        let pair = matches!((prev, next), (Some('{'), Some('}')) | (Some('('), Some(')')) | (Some('['), Some(']')));
+        match close_indent {
+            Some(ci) if pair => {
+                self.insert(from, &format!("\n{indent}\n{ci}"));
+                self.cursor = Pos::new(from.line + 1, char_len(&indent));
+            }
+            Some(ci) => {
+                self.cursor = self.insert(from, &format!("\n{ci}"));
+            }
+            None => {
+                self.cursor = self.insert(from, &format!("\n{indent}"));
+            }
+        }
+        true
+    }
+
     pub fn insert_line_after(&mut self, above: bool) {
         if self.read_only {
             return;
@@ -1323,10 +1475,22 @@ impl Buffer {
         let before = self.begin();
         self.anchor = None;
         let l = self.cursor.line;
-        let indent: String = self.lines[l]
+        let mut indent: String = self.lines[l]
             .chars()
             .take_while(|c| *c == ' ' || *c == '\t')
             .collect();
+        // Smart: the indentation Enter would give at the end of the line above the new one
+        // (a function's signature line → its body's level).
+        if let Some(lang) = self.smart_indent.then(|| crate::indent::Lang::of(self.lang.as_deref())).flatten() {
+            let at = if above { l.checked_sub(1) } else { Some(l) };
+            let smart = match at {
+                Some(a) => crate::indent::enter(&self.lines, a, self.line_len(a), lang, &self.indent_unit),
+                None => Some(String::new()),
+            };
+            if let Some(s) = smart {
+                indent = s;
+            }
+        }
         if above {
             self.insert(Pos::new(l, 0), &format!("{indent}\n"));
             self.cursor = Pos::new(l, char_len(&indent));
@@ -2120,6 +2284,9 @@ impl Buffer {
             if let Some(a) = &mut self.anchor {
                 a.line -= 1;
             }
+            // Only the moved lines: the one they swap with keeps its indentation, so
+            // moving them back always gives the file back as it was.
+            self.reindent_moved(s - 1, e - 1);
         } else {
             let t = self.lines[e + 1].clone();
             self.delete(
@@ -2131,8 +2298,57 @@ impl Buffer {
             if let Some(a) = &mut self.anchor {
                 a.line += 1;
             }
+            self.reindent_moved(s + 1, e + 1);
         }
         self.commit(before, false);
+    }
+
+    /// Lines `s..=e` were just moved: shift them together so the first non-blank one sits
+    /// at the level it belongs at in its new place (indent.rs, as Tab; not in Python, and
+    /// nothing changes where that level can't be told). Lines keep their indentation
+    /// relative to each other; blank lines are left alone.
+    fn reindent_moved(&mut self, s: usize, e: usize) {
+        let Some(lang) = self.smart_indent.then(|| crate::indent::Lang::of(self.lang.as_deref())).flatten() else {
+            return;
+        };
+        let Some(first) = (s..=e).find(|&l| !self.lines[l].trim().is_empty()) else {
+            return;
+        };
+        let Some(target) = crate::indent::line_target(&self.lines, first, lang, &self.indent_unit) else {
+            return;
+        };
+        let have = self.indent_str_width(&crate::indent::leading(&self.lines[first]));
+        let delta = self.indent_str_width(&target) as isize - have as isize;
+        if delta == 0 {
+            return;
+        }
+        let tabs = self.indent_unit == "\t";
+        let tab = self.tab_size.max(1);
+        for l in s..=e {
+            if self.lines[l].trim().is_empty() {
+                continue;
+            }
+            let old = crate::indent::leading(&self.lines[l]);
+            let w = (self.indent_str_width(&old) as isize + delta).max(0) as usize;
+            let new = if tabs {
+                "\t".repeat(w / tab) + &" ".repeat(w % tab)
+            } else {
+                " ".repeat(w)
+            };
+            let (ol, nl) = (char_len(&old), char_len(&new));
+            self.delete(Pos::new(l, 0), Pos::new(l, ol));
+            self.insert(Pos::new(l, 0), &new);
+            // The caret and the selection's other end move with the text.
+            let shift = |p: &mut Pos| {
+                if p.line == l {
+                    p.col = if p.col >= ol { p.col - ol + nl } else { p.col.min(nl) };
+                }
+            };
+            shift(&mut self.cursor);
+            if let Some(a) = &mut self.anchor {
+                shift(a);
+            }
+        }
     }
 
     pub fn indent(&mut self) {
@@ -2654,15 +2870,15 @@ mod tests {
         b.lang = Some("python".into());
         b.goto(Pos::new(0, 11));
         b.newline(true);
-        b.insert_text("pass");
+        b.insert_text("x = 1");
         b.newline(true);
         b.newline(true);
         // The blank line between the body and what follows has no trailing spaces, and the
         // new line is still indented.
-        assert_eq!(b.text(), "def main():\n    pass\n\n    ");
+        assert_eq!(b.text(), "def main():\n    x = 1\n\n    ");
         assert_eq!(b.cursor, Pos::new(3, 4));
         b.undo();
-        assert_eq!(b.text(), "def main():\n    pass\n    ", "one undo step");
+        assert_eq!(b.text(), "def main():\n    x = 1\n    ", "one undo step");
         // Off: the indentation stays.
         let mut b = buf("    ");
         b.goto(Pos::new(0, 4));
