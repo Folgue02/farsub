@@ -22,6 +22,7 @@ Branches: `develop`, `feature/file-operations`, `feature/java-checklist`.
   completion order (prefix matches keep the server's `sortText` order; `java.util.UUID`
   now first for `UUI`).
 - Created `agents/` (this folder) because the owner continues on another computer.
+- Merged everything into `develop` and pushed it; work continues from `develop`.
 - Discussed next: test under the caret (owner wants the agent to test it itself),
   Spring Boot server relaying (must be a general mechanism, not ad hoc).
 

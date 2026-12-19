@@ -9,14 +9,13 @@ Latest release: **v0.7.0** (2026-12-14) on `master`.
 | Branch | Where it stands |
 | --- | --- |
 | `master` | v0.7.0. Pushed. |
-| `develop` | Has `feature/tasks`, `feature/big-files`, `feature/http-files` merged. **Several commits not pushed** (origin/develop is at "Document the branches…"). |
-| `feature/file-operations` | From `develop`. Run Request rename + file moves through language servers. Not merged, not pushed. |
-| `feature/java-checklist` | From `feature/file-operations` (so it contains it). Java checklist fixes + these agent notes. Not merged, not pushed. **The newest work is here.** |
-| `feature/big-files`, `feature/http-files`, `feature/tasks` | Already merged into `develop`; can be deleted. |
+| `develop` | **All current work**, pushed to GitHub on 2026-12-19. Start new `feature/*` branches from here. |
 
-To continue on another computer, the owner has to push first (agents only push when
-asked). The simplest path: merge `feature/java-checklist` into `develop` (it includes
-`feature/file-operations`), then push `develop`.
+Every feature branch (`feature/tasks`, `feature/big-files`, `feature/http-files`,
+`feature/file-operations`, `feature/java-checklist`) is merged into `develop`. They were
+never pushed and stay only on the owner's Mac; nothing in them is missing from `develop`.
+
+The owner continues from `develop` on another computer.
 
 ## What's done since v0.7.0 (unreleased)
 
