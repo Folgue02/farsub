@@ -39,6 +39,7 @@ mod console;
 mod context_menu;
 mod editing;
 mod fetch;
+mod file_moves;
 mod git;
 mod find;
 mod groups;
@@ -251,6 +252,9 @@ pub enum ConfirmKind {
     /// Replace a buffer's contents with what a URL returns (buffer id, URL).
     FillFromUrl(usize, String),
     Quit,
+    /// Move files the language servers want to update code for (`App::file_move`):
+    /// yes moves and updates, no just moves, Esc cancels.
+    MoveFiles,
 }
 
 pub struct Confirm {
@@ -525,6 +529,8 @@ pub struct App {
     pub pdf_page_input: LineEdit,
     /// Sidebar clipboard: paths and whether they were cut.
     pub file_clip: Option<(Vec<PathBuf>, bool)>,
+    /// A sidebar move waiting for the language servers or the user.
+    pub file_move: Option<file_moves::FileMove>,
     jumps: Vec<(PathBuf, Pos)>,
     closed: Vec<PathBuf>,
     pub quit: bool,
@@ -677,6 +683,7 @@ impl App {
             preview_copy: false,
             pdf_page_input: LineEdit::new(""),
             file_clip: None,
+            file_move: None,
             jumps: vec![],
             closed: vec![],
             quit: false,
@@ -801,6 +808,9 @@ impl App {
             self.files.clear();
         }
         self.git_tick();
+        if self.file_move_tick() {
+            return true;
+        }
         self.wakatime_tick(Instant::now());
         if self.timers.tick(crate::timers::now()) {
             return true;

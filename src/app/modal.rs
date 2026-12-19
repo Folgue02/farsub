@@ -28,6 +28,7 @@ impl App {
             Some(Modal::Timers(d)) => self.timers_key(k, d),
             Some(Modal::Confirm(c)) => match k.code {
                 KeyCode::Enter => self.confirm(c.kind),
+                KeyCode::Esc if matches!(c.kind, ConfirmKind::MoveFiles) => self.answer_move(None),
                 KeyCode::Esc => {}
                 _ => self.modal = Some(Modal::Confirm(c)),
             },
@@ -63,6 +64,7 @@ impl App {
             }
             ConfirmKind::ReplaceInFiles => self.replace_in_files(),
             ConfirmKind::Quit => self.quit = true,
+            ConfirmKind::MoveFiles => self.answer_move(Some(true)),
             ConfirmKind::UninstallServer(name) => {
                 let Some(data) = self.config.data_dir.clone() else {
                     return;
@@ -269,15 +271,8 @@ impl App {
                 if dst.exists() {
                     return self.msg(format!("{} already exists", self.rel(&dst)));
                 }
-                match fileops::move_path(&src, &dst) {
-                    Ok(()) => {
-                        self.rebind_paths(&src, &dst);
-                        self.refresh_tree();
-                        self.tree.reveal(&dst);
-                        self.msg(format!("Moved to {}", self.rel(&dst)));
-                    }
-                    Err(e) => self.msg(format!("Rename failed: {e}")),
-                }
+                let done = format!("Moved to {}", self.rel(&dst));
+                self.move_files(vec![(src, dst.clone())], Some(dst), done);
             }
             PromptKind::SaveAs => {
                 if input.is_empty() {

@@ -7529,3 +7529,341 @@ fn sidebar_scrolls_sideways_to_long_names() {
     wheel(&mut h, -500.0);
     assert_eq!(h.state().side_px_x, 0.0);
 }
+
+/// A pretend language server (Python) that asks to hear about `.fake` file renames, answers
+/// willRenameFiles with an edit to `other.fake`, logs didRenameFiles, and answers Rename
+/// Symbol by renaming the class and its file. `None` without python3.
+#[cfg(unix)]
+fn file_ops_server(dir: &Path) -> Option<PathBuf> {
+    crate::lsp::find_server("python3")?;
+    let script = dir.join("fake-file-ls");
+    std::fs::write(
+        &script,
+        r#"#!/usr/bin/env python3
+import json, sys, os
+def read():
+    n = 0
+    while True:
+        line = sys.stdin.buffer.readline()
+        if not line: sys.exit(0)
+        line = line.strip()
+        if not line: break
+        k, v = line.split(b":", 1)
+        if k.lower() == b"content-length": n = int(v)
+    return json.loads(sys.stdin.buffer.read(n))
+def send(m):
+    b = json.dumps(m).encode()
+    sys.stdout.buffer.write(b"Content-Length: %d\r\n\r\n" % len(b) + b)
+    sys.stdout.buffer.flush()
+root = None
+filters = {"filters": [{"pattern": {"glob": "**/*.fake", "matches": "file"}}]}
+while True:
+    m = read()
+    meth, mid, p = m.get("method"), m.get("id"), m.get("params") or {}
+    if meth == "initialize":
+        root = p["rootUri"][len("file://"):]
+        send({"jsonrpc": "2.0", "id": mid, "result": {"capabilities": {
+            "textDocumentSync": 1, "renameProvider": True,
+            "workspace": {"fileOperations": {"willRename": filters, "didRename": filters}}}}})
+    elif meth == "workspace/willRenameFiles":
+        new = os.path.basename(p["files"][0]["newUri"]).split(".")[0]
+        other = "file://" + root + "/other.fake"
+        send({"jsonrpc": "2.0", "id": mid, "result": {"changes": {other: [
+            {"range": {"start": {"line": 0, "character": 5}, "end": {"line": 0, "character": 8}},
+             "newText": new}]}}})
+    elif meth == "workspace/didRenameFiles":
+        open(os.path.join(root, "did-rename.log"), "a").write(json.dumps(p) + "\n")
+    elif meth == "textDocument/rename":
+        uri = p["textDocument"]["uri"]
+        new = p["newName"]
+        send({"jsonrpc": "2.0", "id": mid, "result": {"documentChanges": [
+            {"textDocument": {"uri": uri, "version": None}, "edits": [
+                {"range": {"start": {"line": 0, "character": 6}, "end": {"line": 0, "character": 9}},
+                 "newText": new}]},
+            {"kind": "rename", "oldUri": uri, "newUri": uri.rsplit("/", 1)[0] + "/" + new + ".fake"}]}})
+    elif mid is not None and meth is not None:
+        send({"jsonrpc": "2.0", "id": mid, "result": None})
+"#,
+    )
+    .unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    Some(script)
+}
+
+#[test]
+#[cfg(unix)]
+fn moving_a_file_lets_the_language_server_update_code() {
+    let d = project(
+        "fileops_lsp",
+        &[
+            ("Old.fake", "class Old\n"),
+            ("other.fake", "uses Old here\n"),
+        ],
+    );
+    let Some(server) = file_ops_server(&d) else {
+        eprintln!("skipped: no python3");
+        return;
+    };
+    let mut cfg = test_config(&d);
+    cfg.merge_str(&format!(
+        r#"
+        [[languages]]
+        name = "fakelang"
+        extensions = ["fake"]
+        servers = ["fake_file_ls"]
+        roots = [".git"]
+
+        [[servers]]
+        name = "fake_file_ls"
+        command = "{}"
+        "#,
+        server.display()
+    ))
+    .unwrap();
+    let gui = Gui::headless(d.clone(), cfg);
+    let mut h = Harness::builder()
+        .with_size(egui::Vec2::new(1200.0, 720.0))
+        .with_accessibility_check(false)
+        .wgpu()
+        .build_ui_state(|ui, g: &mut Gui| g.frame(ui), gui);
+    steps(&mut h, 2);
+    h.state_mut().app.open_file(&d.join("Old.fake"), true);
+    assert!(
+        wait(&mut h, 10, |g| g.app.lsp.clients.values().any(|c| c.ready)),
+        "the fake server didn't start"
+    );
+
+    // Rename in the sidebar: the server's edit is offered, and `y` applies it with the move.
+    h.state_mut().app.tree.reveal(&d.join("Old.fake"));
+    h.state_mut().app.focus = Focus::Sidebar;
+    typ(&mut h, "r");
+    press(&mut h, CMD, Key::A);
+    typ(&mut h, "Note.fake");
+    press(&mut h, Modifiers::NONE, Key::Enter);
+    assert!(
+        wait(
+            &mut h,
+            10,
+            |g| matches!(&g.app.modal, Some(Modal::Confirm(c)) if c.message.contains("changes code in 1 file"))
+        ),
+        "no question about updating code"
+    );
+    assert!(
+        d.join("Old.fake").exists(),
+        "nothing moves before the answer"
+    );
+    typ(&mut h, "y");
+    assert!(!d.join("Old.fake").exists());
+    assert!(d.join("Note.fake").is_file());
+    let app = &h.state().app;
+    let other = app
+        .buffers
+        .iter()
+        .find(|b| b.path.as_deref() == Some(d.join("other.fake").as_path()))
+        .expect("other.fake opened for the edit");
+    assert_eq!(other.lines[0], "uses Note here");
+    assert!(other.modified);
+    // The open tab followed its file.
+    assert!(
+        app.buffers
+            .iter()
+            .any(|b| b.path.as_deref() == Some(d.join("Note.fake").as_path()))
+    );
+    assert!(
+        wait(&mut h, 5, |_| std::fs::read_to_string(
+            d.join("did-rename.log")
+        )
+        .is_ok_and(|s| s.contains("Note.fake"))),
+        "the server wasn't told about the move"
+    );
+
+    // `n` just moves; Esc cancels.
+    h.state_mut().app.tree.reveal(&d.join("Note.fake"));
+    h.state_mut().app.focus = Focus::Sidebar;
+    typ(&mut h, "r");
+    press(&mut h, CMD, Key::A);
+    typ(&mut h, "Memo.fake");
+    press(&mut h, Modifiers::NONE, Key::Enter);
+    assert!(wait(&mut h, 10, |g| matches!(
+        g.app.modal,
+        Some(Modal::Confirm(_))
+    )));
+    press(&mut h, Modifiers::NONE, Key::Escape);
+    assert!(d.join("Note.fake").is_file() && !d.join("Memo.fake").exists());
+    assert!(h.state().app.file_move.is_none());
+    h.state_mut().app.tree.reveal(&d.join("Note.fake"));
+    h.state_mut().app.focus = Focus::Sidebar;
+    typ(&mut h, "r");
+    press(&mut h, CMD, Key::A);
+    typ(&mut h, "Memo.fake");
+    press(&mut h, Modifiers::NONE, Key::Enter);
+    assert!(wait(&mut h, 10, |g| matches!(
+        g.app.modal,
+        Some(Modal::Confirm(_))
+    )));
+    typ(&mut h, "n");
+    assert!(d.join("Memo.fake").is_file());
+    let other = h
+        .state()
+        .app
+        .buffers
+        .iter()
+        .find(|b| b.path.as_deref() == Some(d.join("other.fake").as_path()))
+        .unwrap();
+    assert_eq!(other.lines[0], "uses Note here", "just moved: no edit");
+
+    // Moving into folders that don't exist: they're made (and announced) before asking, and
+    // removed again on cancel.
+    h.state_mut().app.tree.reveal(&d.join("Memo.fake"));
+    h.state_mut().app.focus = Focus::Sidebar;
+    typ(&mut h, "r");
+    press(&mut h, CMD, Key::A);
+    typ(&mut h, "deep/er/Memo.fake");
+    press(&mut h, Modifiers::NONE, Key::Enter);
+    assert!(d.join("deep/er").is_dir());
+    assert!(wait(&mut h, 10, |g| matches!(
+        g.app.modal,
+        Some(Modal::Confirm(_))
+    )));
+    press(&mut h, Modifiers::NONE, Key::Escape);
+    assert!(
+        !d.join("deep").exists(),
+        "the folders made for the move are gone"
+    );
+    assert!(d.join("Memo.fake").is_file());
+
+    // Rename Symbol whose answer renames the file too: the file and its tab follow.
+    let app = &mut h.state_mut().app;
+    let i = app.open_file(&d.join("Memo.fake"), true).unwrap();
+    app.buffers[i].cursor = crate::editor::Pos { line: 0, col: 7 };
+    app.run(crate::commands::Command::Rename);
+    press(&mut h, CMD, Key::A);
+    typ(&mut h, "Thing");
+    press(&mut h, Modifiers::NONE, Key::Enter);
+    assert!(
+        wait(&mut h, 10, |_| d.join("Thing.fake").is_file()),
+        "the file wasn't renamed with its class"
+    );
+    assert!(!d.join("Memo.fake").exists());
+    let b = h
+        .state()
+        .app
+        .buffers
+        .iter()
+        .find(|b| b.path.as_deref() == Some(d.join("Thing.fake").as_path()))
+        .expect("the tab follows the renamed file");
+    assert_eq!(b.lines[0], "class Thing");
+}
+
+/// With jdtls: move a class to another package and rename it, in a copy of a Maven project.
+/// `FARSUB_JAVA_PROJECT=/path/to/copy FARSUB_JDTLS=/path/to/jdtls cargo test jdtls_moves -- --ignored --nocapture`
+/// (the project needs `src/main/java/dev/farsub/notes/Note.java`, used by other classes).
+#[test]
+#[ignore]
+fn jdtls_moves_and_renames_classes() {
+    let d = PathBuf::from(std::env::var("FARSUB_JAVA_PROJECT").expect("FARSUB_JAVA_PROJECT"));
+    let jdtls = std::env::var("FARSUB_JDTLS").expect("FARSUB_JDTLS");
+    let pkg = d.join("src/main/java/dev/farsub/notes");
+    let mut cfg = test_config(&d);
+    cfg.merge_str(&format!(
+        r#"
+        [[languages]]
+        name = "java"
+        extensions = ["java"]
+        servers = ["jdtls_here"]
+        [[servers]]
+        name = "jdtls_here"
+        command = "{jdtls}"
+        root_markers = ["pom.xml"]
+        "#
+    ))
+    .unwrap();
+    let gui = Gui::headless(d.clone(), cfg);
+    let mut h = Harness::builder()
+        .with_size(egui::Vec2::new(1200.0, 720.0))
+        .with_accessibility_check(false)
+        .wgpu()
+        .build_ui_state(|ui, g: &mut Gui| g.frame(ui), gui);
+    steps(&mut h, 2);
+    h.state_mut().app.open_file(&pkg.join("Note.java"), true);
+    assert!(wait(&mut h, 120, |g| g
+        .app
+        .lsp
+        .clients
+        .values()
+        .any(|c| c.ready)));
+    // Indexing: wait for the progress to end, then a little more.
+    let mut quiet = Instant::now();
+    wait(&mut h, 180, |g| {
+        if g.app.lsp.clients.values().any(|c| c.progress.is_some()) {
+            false
+        } else {
+            true
+        }
+    });
+    while quiet.elapsed() < Duration::from_secs(5) {
+        steps(&mut h, 1);
+        if h.state()
+            .app
+            .lsp
+            .clients
+            .values()
+            .any(|c| c.progress.is_some())
+        {
+            quiet = Instant::now();
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+
+    // Move Note.java into a new `model` package.
+    h.state_mut().app.tree.reveal(&pkg.join("Note.java"));
+    h.state_mut().app.focus = Focus::Sidebar;
+    typ(&mut h, "r");
+    press(&mut h, CMD, Key::A);
+    typ(&mut h, "src/main/java/dev/farsub/notes/model/Note.java");
+    press(&mut h, Modifiers::NONE, Key::Enter);
+    assert!(
+        wait(&mut h, 30, |g| matches!(
+            g.app.modal,
+            Some(Modal::Confirm(_))
+        )),
+        "no question: {:?}",
+        h.state().app.status.as_ref().map(|s| &s.0)
+    );
+    if let Some(Modal::Confirm(c)) = &h.state().app.modal {
+        eprintln!("asked: {}", c.message);
+    }
+    typ(&mut h, "y");
+    eprintln!("then: {:?}", h.state().app.status.as_ref().map(|s| &s.0));
+    h.state_mut().app.run(crate::commands::Command::SaveAll);
+    steps(&mut h, 3);
+    let read = |p: &Path| std::fs::read_to_string(p).unwrap();
+    assert!(read(&pkg.join("model/Note.java")).contains("package dev.farsub.notes.model;"));
+    assert!(read(&pkg.join("NoteController.java")).contains("import dev.farsub.notes.model.Note;"));
+
+    // Rename Symbol on the class renames its file too.
+    std::thread::sleep(Duration::from_secs(3));
+    let app = &mut h.state_mut().app;
+    let i = app.open_file(&pkg.join("model/Note.java"), true).unwrap();
+    let line = app.buffers[i]
+        .lines
+        .iter()
+        .position(|l| l.contains("public class Note"))
+        .unwrap();
+    app.buffers[i].cursor = crate::editor::Pos { line, col: 15 };
+    app.run(crate::commands::Command::Rename);
+    press(&mut h, CMD, Key::A);
+    typ(&mut h, "Memo");
+    press(&mut h, Modifiers::NONE, Key::Enter);
+    assert!(
+        wait(&mut h, 30, |_| pkg.join("model/Memo.java").is_file()),
+        "the file wasn't renamed: {:?}",
+        h.state().app.status.as_ref().map(|s| &s.0)
+    );
+    eprintln!("then: {:?}", h.state().app.status.as_ref().map(|s| &s.0));
+    h.state_mut().app.run(crate::commands::Command::SaveAll);
+    steps(&mut h, 3);
+    assert!(read(&pkg.join("model/Memo.java")).contains("public class Memo"));
+    assert!(read(&pkg.join("NoteRepository.java")).contains("Memo"));
+}

@@ -210,6 +210,9 @@ impl App {
                     };
                     match c {
                         'y' | 'Y' => self.confirm(cf.kind),
+                        'n' | 'N' if matches!(cf.kind, ConfirmKind::MoveFiles) => {
+                            self.answer_move(Some(false))
+                        }
                         'n' | 'N' => {}
                         _ => self.modal = Some(Modal::Confirm(cf)),
                     }

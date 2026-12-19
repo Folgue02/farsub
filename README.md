@@ -350,7 +350,9 @@ icon (function, method, variable, field, class, …).
 Features: hover (rest the mouse on a symbol for half a second, or Cmd+I at the cursor; diagnostics under
 the pointer show on top), signature help (typing `(` or `,` in a call shows its parameters,
 the current one highlighted; Ctrl+Shift+Space on demand), F12 definition, Shift+F12
-references, F2 rename, Alt+Shift+F format, F8 / Shift+F8 diagnostics. Edits sync
+references, F2 rename, Alt+Shift+F format, F8 / Shift+F8 diagnostics. Renaming or moving
+a file in the sidebar asks the server what else changes (a Java class's package and
+imports, import paths) and offers to update it. Edits sync
 incrementally when the server supports it. `FARSUB_LSP_LOG=/tmp/lsp.log` traces traffic.
 
 ## File icons and icon packages

@@ -319,7 +319,11 @@ impl Gui {
         p.text(
             Pos2::new(r.center().x, r.bottom() - 30.0),
             Align2::CENTER_CENTER,
-            "Y / Enter — yes        N / Esc — no",
+            if matches!(cf.kind, crate::app::ConfirmKind::MoveFiles) {
+                "Y / Enter — move and update      N — just move      Esc — cancel"
+            } else {
+                "Y / Enter — yes        N / Esc — no"
+            },
             FontId::proportional(12.0),
             c.dim,
         );

@@ -22,6 +22,8 @@ ships with their definitions and tests from the start.
       rename across files, find references, format, edits in one file seen in another
 - [x] `.http` request files: write requests next to the code, run them (Alt+Enter or
       right-click), see the response beside them
+- [x] Moving and renaming files updates the code (language servers' file operations), and
+      edits that rename files (Rename Symbol on a Java class) rename them
 - [ ] Test under the caret: run the test method or class the caret is in (Java, Rust,
       Python, JavaScript at least)
 - [ ] Relaying between language servers, for the Spring Boot language server

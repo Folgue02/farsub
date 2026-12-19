@@ -37,6 +37,9 @@
 - Every project folder is a top-level node. Keyboard: arrows/hjkl move and fold, Enter
   opens, Space marks, `a` (or Cmd+N) new, `r` rename/move, `c`/`x`/`p` copy/cut/paste,
   `D` duplicate, `y` copy path, `d`/Delete trash (asks), `.` hidden files.
+- Renaming or moving (`r`, cut and paste) asks the running language servers what else
+  has to change, and offers to update that code too (Java packages and imports, import
+  paths): see [Language servers](language-servers.md).
 - **New…** (Sidebar menu, the sidebar's right-click menu, `a`) makes a file or a folder
   in the selected folder (or the selected file's folder), decided 2026-12-17 (they used
   to be New File and New Folder). A name ending in `/` makes a folder (`docs/img/`);
