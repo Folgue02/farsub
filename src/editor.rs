@@ -414,6 +414,8 @@ pub struct Buffer {
     pub title: Option<String>,
     /// Set on the Find Results buffer: what each of its lines points at.
     pub results: Option<Box<crate::search::Results>>,
+    /// Set on an HTTP response tab: the id of the `.http` file's buffer it answers.
+    pub response_of: Option<usize>,
     /// Pinned tab: drawn icon-only at the start of its group's strip, skipped by
     /// Close Other Tabs / Close Tabs to the Right.
     pub pinned: bool,
@@ -506,6 +508,7 @@ impl Buffer {
             word_wrap: None,
             title: None,
             results: None,
+            response_of: None,
             pinned: false,
             term: None,
             pomodoro: false,

@@ -16,6 +16,7 @@
 
 "string" = "string"
 "string.regexp" = "string.regexp"
+"string.quoted.double.key" = "string.special.key"
 "string.other.link" = "markup.link"
 "string.unquoted.heredoc" = "string"
 "punctuation.definition.string" = ""

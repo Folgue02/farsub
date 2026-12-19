@@ -1877,6 +1877,7 @@ bytes $png = %b"\x89PNG\r\n"; type<User> $t = type<User>;"#
                 "crystal",
                 "dotenv",
                 "graphql",
+                "http",
                 "just",
                 "lakescript",
                 "lakescript_template",

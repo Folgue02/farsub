@@ -38,6 +38,8 @@ the command, `.farsub-project` / `.farsub-workspace` files, config and data fold
 - [Menus and keys](spec/menus-and-keys.md): menu bars, platform key defaults, the keymap
 - [Markdown preview](spec/markdown-preview.md): the preview tab, side by side or in the
   same group
+- [HTTP request files](spec/http-files.md): `.http` files, variables, sending the
+  request under the caret, the response tab
 - [PDF tabs](spec/pdf.md): viewing PDFs in a tab, scrolling, zoom, the page bar, the
   outline in Go to Symbol, selecting and copying text, links and Jump Back
 - [Clock, pomodoro and alarm](spec/timers.md): the tab-strip widgets, their dialogs, the pomodoro tab,

@@ -1,0 +1,7 @@
+name = "http"
+title = "HTTP"
+# Requests to send with HTTP: Send Request (docs/spec/http-files.md).
+grammar = ""
+fallback_syntax = "HTTP"
+extensions = ["http", "rest"]
+comment = "#"

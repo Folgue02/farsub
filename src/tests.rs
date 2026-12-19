@@ -5924,6 +5924,62 @@ fn fill_from_url() {
     assert_eq!(lines(&h), vec!["old text", ""]);
 }
 
+/// Alt+Enter in an .http file sends the request under the caret; the response shows in
+/// one tab to the right, reused by the next request, and the caret stays in the file.
+#[test]
+fn http_files_send_the_request_under_the_caret() {
+    let base = http_server(r#"{"id":7,"title":"first"}"#, 2);
+    let text = format!(
+        "@h = {base}\n\n### Found\nGET {{{{h}}}}/ok\n\n### Missing\nGET {{{{h}}}}/missing\n"
+    );
+    let d = project("httpfiles", &[("notes.http", text.as_str()), ("a.txt", "hi\n")]);
+    let mut h = harness(&d);
+    h.state_mut().app.open_file(&d.join("a.txt"), true);
+    steps(&mut h, 2);
+    press(&mut h, Modifiers::ALT, Key::Enter);
+    assert_eq!(h.state().app.status_message(), Some("Send Request is for .http files"));
+    h.state_mut().app.open_file(&d.join("notes.http"), true);
+    steps(&mut h, 2);
+    assert_eq!(h.state().app.buf().unwrap().hl.syntax, "http");
+    h.state_mut().app.buf_mut().unwrap().goto(Pos::new(3, 0));
+    press(&mut h, Modifiers::ALT, Key::Enter);
+    struct Resp {
+        title: Option<String>,
+        lines: Vec<String>,
+        read_only: bool,
+        group: usize,
+    }
+    let response = |g: &Gui| {
+        g.app.buffers.iter().find(|b| b.response_of.is_some()).map(|b| Resp {
+            title: b.title.clone(),
+            lines: b.lines.clone(),
+            read_only: b.read_only,
+            group: b.group,
+        })
+    };
+    assert!(wait(&mut h, 5, |g| response(g).is_some()));
+    let r = response(h.state()).unwrap();
+    assert_eq!(r.title.as_deref(), Some("Response · GET /ok"));
+    assert!(r.read_only);
+    assert!(r.lines[0].starts_with("HTTP/1.1 200 OK  ("), "{:?}", r.lines);
+    let blank = r.lines.iter().position(|l| l.is_empty()).unwrap();
+    assert_eq!(r.lines[blank + 1..], ["{", "  \"id\": 7,", "  \"title\": \"first\"", "}"]);
+    assert_eq!(r.group, 1);
+    assert_eq!(h.state().app.layout, 2);
+    assert_eq!(h.state().app.buf().unwrap().name(), "notes.http", "the caret stays in the file");
+    assert!(h.state().app.status_message().is_some_and(|m| m.starts_with("GET /ok: 200 OK (")));
+    steps(&mut h, 3);
+    shot(&mut h, "http_response");
+    // The next request reuses the tab.
+    h.state_mut().app.buf_mut().unwrap().goto(Pos::new(6, 3));
+    press(&mut h, Modifiers::ALT, Key::Enter);
+    assert!(wait(&mut h, 5, |g| response(g).is_some_and(|r| r.lines[0].contains("404"))));
+    assert_eq!(h.state().app.buffers.iter().filter(|b| b.response_of.is_some()).count(), 1);
+    let r = response(h.state()).unwrap();
+    assert_eq!(r.title.as_deref(), Some("Response · GET /missing"));
+    assert_eq!(r.lines.last().map(String::as_str), Some("nope"));
+}
+
 #[test]
 fn goto_anything_sees_files_created_outside() {
     let d = project("gotonew", &[("a.txt", "hi\n")]);

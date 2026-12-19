@@ -21,6 +21,7 @@ mod grammars;
 mod git;
 mod gui;
 mod highlight;
+mod http;
 mod indent;
 mod instance;
 mod installer;

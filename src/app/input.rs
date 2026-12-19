@@ -516,6 +516,7 @@ impl App {
             AppEvent::Disk(states) => self.on_disk_states(states),
             AppEvent::WakaTime(ev) => self.on_wakatime_event(ev),
             AppEvent::Fetched(id, url, r) => self.on_fetched(id, url, r),
+            AppEvent::HttpDone(id, req, out, took) => self.on_http_done(id, *req, out, took),
             AppEvent::GitBase(path, lines) => self.on_git_base(path, lines),
             AppEvent::Files(root, list) => {
                 self.indexing.remove(&root);
