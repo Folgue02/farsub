@@ -1,5 +1,10 @@
 # Sidebar
 
+- **Scrolling sideways** (decided 2026-12-19): names wider than the sidebar (long Java
+  class names, deep folders) scroll into view sideways with a trackpad or Shift+wheel,
+  up to the end of the widest row on screen. When nothing is too wide, it doesn't move,
+  and when rows get narrower (a folder closes, the sidebar is widened) the view comes back
+  so no space is left empty. Row highlights still span the whole width.
 - Files and folders matched by `.gitignore` (and `.git/info/exclude`) are listed but
   **dimmed**, as in VS Code; everything inside an ignored folder counts as
   ignored. This works whether or not the folder is a git repository.

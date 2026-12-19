@@ -22,6 +22,7 @@ mod git;
 mod gui;
 mod highlight;
 mod indent;
+mod tasks;
 mod instance;
 mod installer;
 mod keymap;

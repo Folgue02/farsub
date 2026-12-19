@@ -33,7 +33,10 @@ terminal, `x` kills the current terminal (or hides the panel on the console tab)
 - Mouse: drag to select text; wheel scrolls back through history.
 - When the shell exits with code 0 (e.g. `exit`) its tab closes by itself (VS Code); the
   panel hides when it was the last one. A non-zero exit keeps the tab showing
-  "[process exited with code N — press any key to close]".
+  "[process exited with code N — press any key to close]". A task's terminal stays open
+  after any exit code, so its output can be read ([Tasks](tasks.md)).
+- Cmd+click (Ctrl+click elsewhere) on `file:line` in any terminal's output opens the file
+  there ([Tasks › Output links](tasks.md#output-links)).
 - Killing a tab (×, middle-click, Terminal: Kill Terminal, `x`) kills its shell.
   Terminals are not restored across restarts.
 

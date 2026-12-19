@@ -240,7 +240,7 @@ FarSub, or found on PATH) runs. Built-in definitions:
 | Vim script | vimls | yes (npm) |
 | Prisma | prismals | yes (npm) |
 | CMake | cmake_ls | yes (pip) |
-| Java | jdtls | yes (eclipse.org; needs Java 21+) |
+| Java | jdtls | yes (eclipse.org; needs Java 21+; with Lombok support) |
 | Kotlin | kotlin_lsp (JetBrains), kotlin_language_server | yes (kotlin_lsp brings its own Java, ~370 MB; the other needs Java ≤ 21) |
 | Scala | metals | yes (Coursier; needs Java) |
 | Ruby | ruby_lsp, solargraph | yes (gem, into FarSub's folder; needs Ruby) |
@@ -455,6 +455,36 @@ and folder as its title. It drags between panes and switches with Ctrl+Tab like 
 and asks before closing while its shell is still running. Terminal: Move Terminal to
 Panel / into Editor Area moves a terminal between the two places without restarting it.
 Terminal tabs aren't restored after a restart.
+
+## Tasks
+
+**Cmd+Shift+B** (Tasks: Run Task…) lists the build, test and run tasks of the project the
+current file is in, and **Cmd+Alt+B** runs the last one again. Maven, Gradle, Cargo, npm
+(package.json scripts), Python and Go projects are recognized by their files (`pom.xml`,
+`build.gradle`, `Cargo.toml`…), and the project's own wrapper or virtualenv is used when
+there is one (`./mvnw`, `./gradlew`, `.venv`). Spring Boot projects also get "Run Spring
+Boot App". A task runs through your shell in a terminal in the bottom panel, which stays
+open when it finishes; running it again restarts it there.
+
+In any terminal, Cmd+click (Ctrl+click elsewhere) on a `file:line` in the output (compiler
+errors, test failures, stack traces) opens the file at that line.
+
+Each kind of project is a file in `runtime/tasks/`; put your own in `tasks/` in the config
+folder to add one or replace a built-in one:
+
+```toml
+title = "Make"
+markers = ["Makefile"]
+program = ["make"]
+
+[[tasks]]
+name = "Build"
+args = []
+
+[[tasks]]
+name = "Test"
+args = ["test"]
+```
 
 ## Context menus
 

@@ -6,13 +6,21 @@ description = "Eclipse JDT language server for Java (needs Java 21 or newer)"
 # The latest build from eclipse.org, started through a launcher FarSub writes (no Python
 # needed, unlike jdtls's own script). Each project gets its own workspace folder.
 [install]
+# 1: Lombok (getters, builders… that Lombok generates aren't errors).
+revision = 1
 needs = ["java"]
 needs_hint = "install a JDK 21 or newer (e.g. adoptium.net), then try again"
 [install.url.assets]
 all = "https://download.eclipse.org/jdtls/snapshots/jdt-language-server-latest.tar.gz"
+# Lombok's agent: without it, every Lombok-generated method shows as an error in
+# projects that use Lombok (most Spring Boot projects). Harmless in projects that don't.
+[[install.files]]
+url = "https://projectlombok.org/downloads/lombok.jar"
+path = "lombok.jar"
 [install.wrapper]
 command = "java"
 args = [
+    "-javaagent:{dir}/lombok.jar",
     "-Declipse.application=org.eclipse.jdt.ls.core.id1",
     "-Dosgi.bundles.defaultStartLevel=4",
     "-Declipse.product=org.eclipse.jdt.ls.core.product",

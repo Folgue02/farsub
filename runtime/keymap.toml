@@ -554,6 +554,14 @@ command = "new_terminal"
 keys = "Ctrl+Alt+`"
 command = "new_terminal_tab"
 
+# Tasks (build, test, run) for the current file's project.
+[[keys]]
+keys = "Cmd+Shift+B"
+command = "run_task"
+[[keys]]
+keys = "Cmd+Alt+B"
+command = "run_last_task"
+
 # Context menu for the focused pane, from the keyboard.
 [[keys]]
 keys = "Shift+F10"

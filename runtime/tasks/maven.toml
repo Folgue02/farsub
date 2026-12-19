@@ -1,0 +1,29 @@
+# Maven projects. Tasks run in the folder of the nearest pom.xml above the current file.
+title = "Maven"
+markers = ["pom.xml"]
+# The project's own wrapper first (it brings the right Maven), else Maven on PATH.
+program = ["{root}/mvnw", "mvn"]
+program_windows = ["{root}/mvnw.cmd", "mvn.cmd"]
+# javac errors through Maven: `[ERROR] /path/File.java:[12,5] cannot find symbol`.
+links = ['(?P<file>(?:[A-Za-z]:)?[^\s:\[\]]+\.\w+):\[(?P<line>\d+),(?P<col>\d+)\]']
+
+[[tasks]]
+name = "Compile"
+args = ["compile"]
+
+[[tasks]]
+name = "Test"
+args = ["test"]
+
+[[tasks]]
+name = "Package"
+args = ["package"]
+
+[[tasks]]
+name = "Clean"
+args = ["clean"]
+
+[[tasks]]
+name = "Run Spring Boot App"
+args = ["spring-boot:run"]
+if_contains = "spring-boot"

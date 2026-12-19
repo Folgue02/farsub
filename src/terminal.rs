@@ -70,6 +70,8 @@ pub struct Terminal {
     pub exit_code: Arc<Mutex<Option<u32>>>,
     pub size: (u16, u16),
     pub sel: Option<TermSel>,
+    /// Stays open after its program exits, even cleanly (a task's output).
+    pub keep: bool,
 }
 
 const SCROLLBACK: usize = 5000;
@@ -87,16 +89,6 @@ impl Terminal {
         shell: Option<&str>,
         tx: EventTx,
     ) -> Result<Terminal, String> {
-        let (rows, cols) = (rows.max(2), cols.max(10));
-        let pty = native_pty_system();
-        let pair = pty
-            .openpty(PtySize {
-                rows,
-                cols,
-                pixel_width: 0,
-                pixel_height: 0,
-            })
-            .map_err(|e| e.to_string())?;
         // Windows: PowerShell by default (PowerShell 7 when installed), not cmd.exe.
         let windows_default = (shell.is_none() && cfg!(windows)).then(|| {
             crate::lsp::find_server("pwsh")
@@ -104,16 +96,10 @@ impl Terminal {
                 .unwrap_or_else(|| "powershell.exe".into())
         });
         let shell = shell.or(windows_default.as_deref());
-        let mut cmd = match shell {
+        let cmd = match shell {
             Some(sh) => CommandBuilder::new(sh),
             None => CommandBuilder::new_default_prog(),
         };
-        if cwd.is_dir() {
-            cmd.cwd(cwd);
-        }
-        cmd.env("TERM", "xterm-256color");
-        cmd.env("COLORTERM", "truecolor");
-        cmd.env("TERM_PROGRAM", "farsub");
         let shell = shell
             .map(String::from)
             .or_else(|| std::env::var("SHELL").ok())
@@ -129,6 +115,58 @@ impl Terminal {
                     "sh".into()
                 }
             });
+        Self::start(id, cwd, rows, cols, cmd, shell, tx)
+    }
+
+    /// A terminal running one program (a task) instead of a shell: `argv[0]` with the
+    /// rest as its arguments. `title` names it; it stays open after the program exits.
+    #[allow(clippy::too_many_arguments)]
+    pub fn spawn_program(
+        id: usize,
+        cwd: &Path,
+        rows: u16,
+        cols: u16,
+        argv: &[String],
+        env: &[(String, String)],
+        title: &str,
+        tx: EventTx,
+    ) -> Result<Terminal, String> {
+        let (prog, args) = argv.split_first().ok_or("nothing to run")?;
+        let mut cmd = CommandBuilder::new(prog);
+        cmd.args(args);
+        for (k, v) in env {
+            cmd.env(k, v);
+        }
+        let mut t = Self::start(id, cwd, rows, cols, cmd, title.to_string(), tx)?;
+        t.keep = true;
+        Ok(t)
+    }
+
+    fn start(
+        id: usize,
+        cwd: &Path,
+        rows: u16,
+        cols: u16,
+        mut cmd: CommandBuilder,
+        shell: String,
+        tx: EventTx,
+    ) -> Result<Terminal, String> {
+        let (rows, cols) = (rows.max(2), cols.max(10));
+        let pty = native_pty_system();
+        let pair = pty
+            .openpty(PtySize {
+                rows,
+                cols,
+                pixel_width: 0,
+                pixel_height: 0,
+            })
+            .map_err(|e| e.to_string())?;
+        if cwd.is_dir() {
+            cmd.cwd(cwd);
+        }
+        cmd.env("TERM", "xterm-256color");
+        cmd.env("COLORTERM", "truecolor");
+        cmd.env("TERM_PROGRAM", "farsub");
         let mut child = pair.slave.spawn_command(cmd).map_err(|e| e.to_string())?;
         let killer = child.clone_killer();
         drop(pair.slave);
@@ -196,6 +234,7 @@ impl Terminal {
             exit_code,
             size: (rows, cols),
             sel: None,
+            keep: false,
         })
     }
 
@@ -284,6 +323,36 @@ impl Drop for Terminal {
     fn drop(&mut self) {
         self.kill();
     }
+}
+
+/// The text of the line shown at screen `row`, with the rows the terminal wrapped it
+/// across joined, and each char's (row, col) on screen.
+pub fn line_at(s: &vt100::Screen, row: u16, cols: u16) -> (String, Vec<(u16, u16)>) {
+    let rows = u16::from(s.size().0);
+    let mut first = row;
+    while first > 0 && s.row_wrapped(first - 1) {
+        first -= 1;
+    }
+    let mut last = row;
+    while last + 1 < rows && s.row_wrapped(last) {
+        last += 1;
+    }
+    let mut text = String::new();
+    let mut at = vec![];
+    for r in first..=last {
+        for c in 0..cols {
+            let Some(cell) = s.cell(r, c) else { break };
+            if cell.is_wide_continuation() {
+                continue;
+            }
+            let t = if cell.has_contents() { cell.contents() } else { " " };
+            for ch in t.chars() {
+                text.push(ch);
+                at.push((r, c));
+            }
+        }
+    }
+    (text, at)
 }
 
 /// Bytes a key sends to the shell (xterm conventions). `None` for keys with no meaning.

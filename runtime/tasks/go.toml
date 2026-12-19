@@ -1,0 +1,20 @@
+# Go modules.
+title = "Go"
+markers = ["go.mod"]
+program = ["go"]
+
+[[tasks]]
+name = "Build"
+args = ["build", "./..."]
+
+[[tasks]]
+name = "Run"
+args = ["run", "."]
+
+[[tasks]]
+name = "Test"
+args = ["test", "./..."]
+
+[[tasks]]
+name = "Vet"
+args = ["vet", "./..."]

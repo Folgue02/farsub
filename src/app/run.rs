@@ -499,6 +499,8 @@ impl App {
                 self.msg(format!("Reloaded {} package(s)", self.packages.len()));
             }
             ShowLicenses => self.show_licenses(),
+            RunTask => self.open_tasks_palette(),
+            RunLastTask => self.run_last_task(),
             Pomodoro => self.open_timer_dialog(TimerKind::Pomodoro),
             PomodoroTab => self.open_pomodoro_tab(),
             MarkdownPreview => self.open_markdown_preview(false),

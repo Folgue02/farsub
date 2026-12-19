@@ -60,6 +60,7 @@ mod servers;
 mod session;
 mod settings;
 mod sidebar;
+mod tasks;
 mod signature;
 
 pub enum AppEvent {
@@ -546,6 +547,14 @@ pub struct App {
     pub panel: Panel,
     pub terminals: Vec<crate::terminal::Terminal>,
     next_term_id: usize,
+    /// Tasks offered by the open Run Task palette.
+    task_offer: Vec<crate::tasks::Run>,
+    /// The last task run (Run Last Task).
+    pub last_task: Option<crate::tasks::Run>,
+    /// Each task's terminal, to replace it when the task runs again.
+    task_terms: Vec<(crate::tasks::Run, usize)>,
+    /// Terminal link files already looked up: (terminal folder, name) → file.
+    link_cache: HashMap<(PathBuf, String), Option<PathBuf>>,
     /// Sidebar width in points (drag its edge to resize).
     pub sidebar_width: f32,
     /// Editor groups (layout columns), 1–4.
@@ -688,6 +697,10 @@ impl App {
             },
             terminals: vec![],
             next_term_id: 1,
+            task_offer: vec![],
+            last_task: None,
+            task_terms: vec![],
+            link_cache: HashMap::new(),
             sidebar_width: 250.0,
             layout: 1,
             group: 0,
