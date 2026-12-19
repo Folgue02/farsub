@@ -1,0 +1,16 @@
+# Python projects. The project's virtualenv (.venv or venv) is used when there is one.
+title = "Python"
+markers = ["pyproject.toml", "setup.py", "setup.cfg", "requirements.txt", "Pipfile"]
+program = ["{root}/.venv/bin/python", "{root}/venv/bin/python", "python3", "python"]
+program_windows = ["{root}/.venv/Scripts/python.exe", "{root}/venv/Scripts/python.exe", "python", "py"]
+# Tracebacks: `File "/path/main.py", line 4, in <module>`.
+links = ['File "(?P<file>[^"]+)", line (?P<line>\d+)']
+
+[[tasks]]
+name = "Run Current File"
+args = ["{file}"]
+file_types = ["py"]
+
+[[tasks]]
+name = "Test"
+args = ["-m", "pytest"]

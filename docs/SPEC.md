@@ -28,6 +28,9 @@ the command, `.farsub-project` / `.farsub-workspace` files, config and data fold
 - [Goto Anything](spec/goto-anything.md): the file finder
 - [Bottom panel](spec/bottom-panel.md): terminals (in the panel or as editor tabs), the
   Problems list and the console
+- [Tasks](spec/tasks.md): task files per kind of project (Maven, Gradle, Cargo, npm,
+  Python, Go), Run Task / Run Last Task, task terminals, Cmd+click on `file:line` in
+  terminal output
 - [Context menus](spec/context-menus.md)
 - [Packages](spec/packages.md)
 - [Sidebar](spec/sidebar.md)

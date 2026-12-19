@@ -115,6 +115,7 @@ pub fn all() -> Vec<(&'static str, Value)> {
         ("project.json", of::<ProjectFile>()),
         ("language.json", of::<LanguageConfig>()),
         ("server.json", of::<ServerConfig>()),
+        ("tasks.json", of::<crate::tasks::TaskSet>()),
     ]
 }
 
@@ -145,6 +146,7 @@ pub fn associations(config: &Config, defaults: &[(PathBuf, &str)]) -> Map<String
             };
             out.insert(folder("languages"), url("language.json"));
             out.insert(folder("servers"), url("server.json"));
+            out.insert(folder("tasks"), url("tasks.json"));
         }
     }
     for (p, name) in defaults {
@@ -218,11 +220,14 @@ mod tests {
         let project = validator("project.json");
         check(&project, "example project", crate::project::EXAMPLE_PROJECT);
         let (lang, server) = (validator("language.json"), validator("server.json"));
+        let tasks = validator("tasks.json");
         for (name, text) in crate::config::RUNTIME_FILES {
             if name.starts_with("languages/") {
                 check(&lang, name, text);
             } else if name.starts_with("servers/") {
                 check(&server, name, text);
+            } else if name.starts_with("tasks/") {
+                check(&tasks, name, text);
             }
         }
         let bad = |v: &jsonschema::Validator, text: &str| {
@@ -235,6 +240,7 @@ mod tests {
         assert!(bad(&keymap, "[[keys]]\nkeys = \"Cmd+K\"\ncommand = \"no_such_command\"\n"));
         assert!(bad(&project, "[[folders]]\npaht = \".\"\n"));
         assert!(bad(&project, "[settings]\ntab_sise = 2\n"));
+        assert!(bad(&tasks, "title = \"X\"\nmarkers = [\"x\"]\n[[tasks]]\nname = \"a\"\nargz = []\n"));
     }
 
     /// Roots without their own Taplo config get FarSub's, which includes project files.

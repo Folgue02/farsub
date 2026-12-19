@@ -32,7 +32,7 @@ items = ["toggle_sidebar", "toggle_menu_bar", "-", "layout_single", "layout_colu
 
 [[menu]]
 title = "Tools"
-items = ["show_commands", "-", "completion", "hover", "signature_help", "code_actions", "rename", "format", "-", "restart_lsp", "lsp_info", "manage_servers", "install_grammar", "-", "install_package", "install_package_from_file", "install_package_from_folder", "remove_package", "browse_packages", "reload_packages", "-", "pomodoro", "pomodoro_start_pause", "pomodoro_tab", "alarm", "clock_settings"]
+items = ["show_commands", "-", "run_task", "run_last_task", "-", "completion", "hover", "signature_help", "code_actions", "rename", "format", "-", "restart_lsp", "lsp_info", "manage_servers", "install_grammar", "-", "install_package", "install_package_from_file", "install_package_from_folder", "remove_package", "browse_packages", "reload_packages", "-", "pomodoro", "pomodoro_start_pause", "pomodoro_tab", "alarm", "clock_settings"]
 
 [[menu]]
 title = "Project"

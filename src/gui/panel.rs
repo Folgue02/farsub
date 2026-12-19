@@ -376,6 +376,7 @@ impl Gui {
             return;
         };
         t.resize(rows, cols);
+        self.term_cells.insert(id, (inner.min, cw, lh));
         // Mouse: click focuses, drag selects (screen cells), wheel scrolls history.
         let resp = ui.interact(inner, Id::unique(("term", id)), Sense::click_and_drag());
         if resp.hovered() {
@@ -411,6 +412,25 @@ impl Gui {
                 t.sel = None;
             }
         }
+        // Cmd+click (Ctrl+click elsewhere) on `file:line` opens it.
+        let mut link: Option<(crate::tasks::Link, Vec<(u16, u16)>)> = None;
+        if ui.ctx().input(|i| i.modifiers.command)
+            && let Some(pt) = resp.hover_pos()
+        {
+            let (row, col) = cell_at(pt);
+            let pats = &self.app.config.link_patterns;
+            link = t.with_screen(|s| {
+                let (text, at) = crate::terminal::line_at(s, row, cols);
+                crate::tasks::find_links(&text, pats)
+                    .into_iter()
+                    .find(|l| at[l.start..l.end].contains(&(row, col)))
+                    .map(|l| {
+                        let cells = at[l.start..l.end].to_vec();
+                        (l, cells)
+                    })
+            });
+        }
+        let term_cwd = t.cwd.clone();
         let focus_click = resp.clicked() || resp.drag_started();
         let term_menu = resp
             .secondary_clicked()
@@ -424,10 +444,24 @@ impl Gui {
                 None => self.app.focus = Focus::Terminal,
             }
         }
+        let link = link.filter(|(l, _)| self.app.terminal_link_target(&term_cwd, &l.file).is_some());
+        if let Some((l, _)) = &link {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            if resp.clicked() {
+                self.app.open_terminal_link(&term_cwd, l);
+            }
+        }
         let Some(t) = self.app.terminals.iter_mut().find(|t| t.id == id) else {
             return;
         };
         let clip = p.with_clip_rect(r);
+        if let Some((_, cells)) = &link {
+            for &(row, col) in cells {
+                let x = inner.left() + col as f32 * cw;
+                let y = inner.top() + (row as f32 + 1.0) * lh - 2.0;
+                clip.line_segment([Pos2::new(x, y), Pos2::new(x + cw, y)], Stroke::new(1.0, c.accent));
+            }
+        }
         let fg = c.fg;
         t.with_screen(|s| {
             let (crow, ccol) = s.cursor_position();

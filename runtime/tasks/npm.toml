@@ -1,0 +1,16 @@
+# Node.js projects: install, then one task per script in package.json.
+title = "npm"
+markers = ["package.json"]
+program = ["npm"]
+program_windows = ["npm.cmd"]
+# TypeScript's compiler: `src/app.ts(14,3): error TS2322: …`.
+links = ['(?P<file>[\w.~/\\-]+\.\w+)\((?P<line>\d+),(?P<col>\d+)\)']
+
+[[tasks]]
+name = "install"
+args = ["install"]
+
+[scripts]
+file = "package.json"
+key = "scripts"
+args = ["run", "{name}"]

@@ -1,0 +1,24 @@
+# Rust crates and workspaces.
+title = "Cargo"
+markers = ["Cargo.toml"]
+program = ["cargo"]
+
+[[tasks]]
+name = "Build"
+args = ["build"]
+
+[[tasks]]
+name = "Run"
+args = ["run"]
+
+[[tasks]]
+name = "Test"
+args = ["test"]
+
+[[tasks]]
+name = "Check"
+args = ["check"]
+
+[[tasks]]
+name = "Clippy"
+args = ["clippy", "--all-targets"]

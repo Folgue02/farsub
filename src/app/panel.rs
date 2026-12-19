@@ -155,7 +155,7 @@ impl App {
         let done: Vec<(usize, Option<u32>)> = self
             .terminals
             .iter()
-            .filter(|t| t.is_exited())
+            .filter(|t| t.is_exited() && !t.keep)
             .map(|t| (t.id, *t.exit_code.lock().unwrap()))
             .collect();
         for (id, code) in done {

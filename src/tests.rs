@@ -7304,3 +7304,101 @@ fn smart_indent_while_typing() {
     press(&mut h, Modifiers::NONE, Key::Enter);
     assert_eq!(h.state().app.buf().unwrap().lines[4], "            ");
 }
+
+/// Tasks: the Run Task palette lists the project's tasks, a task runs in a terminal that
+/// stays open after it finishes, running it again replaces that terminal, and Cmd+click
+/// on `file:line` in its output opens the file there.
+#[test]
+#[cfg(unix)]
+fn tasks_run_in_a_terminal_and_output_links_open_files() {
+    let d = project(
+        "tasks",
+        &[
+            ("demo.marker", ""),
+            ("src/lib.rs", "fn a() {}\nfn boom() {\n    x\n}\n"),
+        ],
+    );
+    let mut cfg = test_config(&d);
+    cfg.merge_file(
+        "tasks/demo.toml",
+        r#"
+title = "Demo"
+markers = ["demo.marker"]
+program = ["sh"]
+[[tasks]]
+name = "Check"
+args = ["-c", "printf 'warning: see src/lib.rs:3:5 for details\n'; exit 0"]
+"#,
+    )
+    .unwrap();
+    let gui = Gui::headless(d.clone(), cfg);
+    let mut h = Harness::builder()
+        .with_size(egui::Vec2::new(1200.0, 720.0))
+        .with_accessibility_check(false)
+        .wgpu()
+        .build_ui_state(|ui, g: &mut Gui| g.frame(ui), gui);
+    steps(&mut h, 2);
+    // Cmd+Shift+B: the palette lists the task with its command line.
+    press(&mut h, CMD | Modifiers::SHIFT, Key::B);
+    let items: Vec<(String, String)> = match &h.state().app.modal {
+        Some(crate::app::Modal::Palette(p)) => p
+            .items
+            .iter()
+            .map(|i| (i.label.clone(), i.detail.clone()))
+            .collect(),
+        _ => panic!("no palette"),
+    };
+    assert_eq!(items[0].0, "Demo: Check", "{items:?}");
+    assert!(items[0].1.starts_with("sh -c"), "{items:?}");
+    press(&mut h, Modifiers::NONE, Key::Enter);
+    let screen = |g: &Gui| {
+        g.app
+            .terminals
+            .last()
+            .map(|t| t.with_screen(|s| s.contents()))
+            .unwrap_or_default()
+    };
+    assert!(
+        wait(&mut h, 15, |g| g.app.terminals.last().is_some_and(|t| t.is_exited())),
+        "{}",
+        screen(h.state())
+    );
+    steps(&mut h, 3);
+    // It exited with 0 and is still there, output and all.
+    assert_eq!(h.state().app.terminals.len(), 1);
+    assert!(screen(h.state()).contains("src/lib.rs:3:5"), "{}", screen(h.state()));
+    let first = h.state().app.terminals[0].id;
+    // Run Last Task replaces the terminal.
+    press(&mut h, CMD | Modifiers::ALT, Key::B);
+    assert_eq!(h.state().app.terminals.len(), 1);
+    assert_ne!(h.state().app.terminals[0].id, first);
+    let id = h.state().app.terminals[0].id;
+    assert!(wait(&mut h, 15, |g| screen(g).contains("src/lib.rs:3:5")));
+    steps(&mut h, 2);
+    // Cmd+click on the link.
+    let (row, col) = h.state().app.terminals[0].with_screen(|s| {
+        s.rows(0, 200)
+            .enumerate()
+            .find_map(|(r, line)| line.find("src/lib.rs").map(|c| (r, c)))
+            .unwrap()
+    });
+    let (origin, cw, lh) = h.state().term_cells[&id];
+    let pos = origin + egui::vec2((col as f32 + 3.5) * cw, (row as f32 + 0.5) * lh);
+    h.event(Event::PointerMoved(pos));
+    h.event(Event::ModifiersChanged(CMD));
+    steps(&mut h, 2);
+    for pressed in [true, false] {
+        h.event(Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: CMD,
+        });
+    }
+    h.event(Event::ModifiersChanged(Modifiers::NONE));
+    steps(&mut h, 3);
+    let b = h.state().app.buf().expect("a file opened");
+    assert_eq!(b.path.as_deref(), Some(d.join("src/lib.rs").as_path()));
+    assert_eq!(b.cursor, crate::editor::Pos::new(2, 4));
+    assert_eq!(h.state().app.focus, Focus::Editor);
+}

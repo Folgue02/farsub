@@ -277,6 +277,11 @@ impl App {
                 );
                 v
             }
+            Mode::Tasks => {
+                let (items, last) = self.task_items();
+                preselect = last;
+                items
+            }
             Mode::Syntaxes => {
                 let cur = self.buf().map(|b| b.hl.syntax.clone()).unwrap_or_default();
                 let mut langs: Vec<&crate::config::LanguageConfig> =
@@ -658,6 +663,11 @@ impl App {
                 }
             }
             Action::InstallGrammar(n) => self.install_grammar(&n),
+            Action::Task(i) => {
+                if let Some(r) = self.task_offer.get(i).cloned() {
+                    self.run_task(r);
+                }
+            }
             Action::RemoveGrammar(n) => {
                 if let Some(data) = self.config.data_dir.clone() {
                     match crate::grammar_install::uninstall(&data, &n) {

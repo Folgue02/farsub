@@ -642,6 +642,10 @@ pub struct Config {
     pub context_menus: HashMap<String, Vec<String>>,
     /// Installable grammar recipes (grammars/*.toml).
     pub grammars: Vec<crate::grammar_install::GrammarRecipe>,
+    /// Kinds of project and their tasks (`tasks/<name>.toml`), sorted by name.
+    pub tasks: Vec<crate::tasks::TaskSet>,
+    /// Their output link patterns, compiled (plus the generic `path:line:col`).
+    pub link_patterns: Vec<regex::Regex>,
     /// File icons (icons.toml): later entries win.
     pub icons: Vec<IconDef>,
     pub icon_default: Option<IconDef>,
@@ -808,7 +812,7 @@ impl Config {
         if let Some(p) = &path {
             if let Some(dir) = p.parent() {
                 // Folder overrides first, then config.toml on top.
-                for sub in ["languages", "servers", "grammars"] {
+                for sub in ["languages", "servers", "grammars", "tasks"] {
                     let mut files: Vec<PathBuf> = std::fs::read_dir(dir.join(sub))
                         .map(|rd| rd.flatten().map(|e| e.path()).collect())
                         .unwrap_or_default();
@@ -880,6 +884,15 @@ impl Config {
                 r.name = file.trim_end_matches(".toml").to_string();
             }
             upsert(&mut self.grammars, r, |a, b| a.name == b.name);
+        } else if let Some(file) = name.strip_prefix("tasks/") {
+            let mut t: crate::tasks::TaskSet = toml::from_str(text).map_err(err)?;
+            if t.name.is_empty() {
+                t.name = file.trim_end_matches(".toml").to_string();
+            }
+            crate::tasks::check(&t)?;
+            upsert(&mut self.tasks, t, |a, b| a.name == b.name);
+            self.tasks.sort_by(|a, b| a.name.cmp(&b.name));
+            self.link_patterns = crate::tasks::patterns(&self.tasks);
         } else if name == "icons.toml" {
             self.merge_icons(text, None)?;
         } else if name == "menus.toml" {

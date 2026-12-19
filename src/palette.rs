@@ -31,6 +31,8 @@ pub enum Mode {
     Fonts,
     /// The language server's code actions at the cursor.
     CodeActions,
+    /// Tasks for the current project (Run Task).
+    Tasks,
 }
 
 /// Items of the Indentation menu.
@@ -62,6 +64,8 @@ pub enum Action {
     Indent(IndentAction),
     InstallGrammar(String),
     RemoveGrammar(String),
+    /// Index into the offered tasks.
+    Task(usize),
     #[allow(dead_code)]
     None,
 }
@@ -116,6 +120,7 @@ impl Palette {
                     | Mode::GrammarsRemove
                     | Mode::Fonts
                     | Mode::CodeActions
+                    | Mode::Tasks
             ),
             title: String::new(),
             query: crate::lineedit::LineEdit::new(query),

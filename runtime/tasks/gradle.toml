@@ -1,0 +1,27 @@
+# Gradle projects (Groovy or Kotlin build scripts).
+title = "Gradle"
+markers = ["build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts"]
+program = ["{root}/gradlew", "gradle"]
+program_windows = ["{root}/gradlew.bat", "gradle.bat"]
+
+[[tasks]]
+name = "Build"
+args = ["build"]
+
+[[tasks]]
+name = "Test"
+args = ["test"]
+
+[[tasks]]
+name = "Clean"
+args = ["clean"]
+
+[[tasks]]
+name = "Run"
+args = ["run"]
+if_contains = "application"
+
+[[tasks]]
+name = "Run Spring Boot App"
+args = ["bootRun"]
+if_contains = "org.springframework.boot"

@@ -158,6 +158,9 @@ pub struct Gui {
     /// Sidebar: pixels the top row is scrolled past.
     side_px: f32,
     term_scroll_acc: f32,
+    /// Where each terminal's cells were last drawn: (id → top-left, cell width, row
+    /// height), so tests can point at a cell.
+    pub(crate) term_cells: HashMap<usize, (egui::Pos2, f32, f32)>,
     /// Per file (buffer id): the cursor and version the view last followed, so switching
     /// tabs keeps a file where it was scrolled to (only a moved cursor scrolls).
     last_cursor: HashMap<usize, (Pos, i32)>,
@@ -295,6 +298,7 @@ impl Gui {
             scroll_mark: HashMap::new(),
             side_px: 0.0,
             term_scroll_acc: 0.0,
+            term_cells: HashMap::new(),
             last_cursor: HashMap::new(),
             col_drag: None,
             sel_drag: None,
