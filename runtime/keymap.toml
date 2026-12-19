@@ -426,6 +426,10 @@ keys = "Alt+Enter"
 command = "sidebar_open_keep_focus"
 context = "sidebar"
 [[keys]]
+keys = "Alt+Enter"
+command = "send_request"
+context = "editor"
+[[keys]]
 keys = "Space"
 command = "sidebar_mark"
 context = "sidebar"

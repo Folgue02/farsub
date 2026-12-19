@@ -1,0 +1,84 @@
+%YAML 1.2
+---
+# Bundled with FarSub. .http request files and the response tab (docs/spec/http-files.md).
+name: HTTP
+file_extensions: [http, rest]
+scope: source.http
+
+contexts:
+  main:
+    # ### Request name
+    - match: '^\s*###.*$'
+      scope: markup.heading.http
+    - match: '^\s*(#|//).*$'
+      scope: comment.line.http
+    # @name = value
+    - match: '^\s*(@)([\w.-]+)\s*(=)'
+      captures:
+        1: punctuation.definition.variable.http
+        2: variable.parameter.http
+        3: keyword.operator.assignment.http
+      push: value
+    # GET {{host}}/notes HTTP/1.1
+    - match: '^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|TRACE|CONNECT|get|post|put|patch|delete|head|options|trace|connect)\s+'
+      captures:
+        1: keyword.other.method.http
+      push: url
+    # HTTP/1.1 201 Created  (38 ms, 52 B)
+    - match: '^(HTTP/[\d.]+)\s+(\d{3})\s*([^(]*?)\s*(\(.*\))?$'
+      captures:
+        1: keyword.other.protocol.http
+        2: constant.numeric.status.http
+        3: string.unquoted.reason.http
+        4: comment.line.timing.http
+    # Header: value
+    - match: '^([A-Za-z][A-Za-z0-9-]*)(:)'
+      captures:
+        1: entity.name.tag.header.http
+        2: punctuation.separator.http
+    # < ./body.json
+    - match: '^\s*(<)\s+(.*)$'
+      captures:
+        1: keyword.operator.http
+        2: string.unquoted.path.http
+    - include: values
+
+  url:
+    - match: '\s+(HTTP/[\d.]+)\s*$'
+      captures:
+        1: keyword.other.protocol.http
+      pop: true
+    - match: '$'
+      pop: true
+    - include: variables
+    - match: '[^\s{]+|\{'
+      scope: markup.underline.link.http
+
+  value:
+    - match: '$'
+      pop: true
+    - include: variables
+    - match: '[^{]+|\{'
+      scope: string.unquoted.value.http
+
+  variables:
+    - match: '(\{\{)\s*(\$env\s+)?([^}]*?)\s*(\}\})'
+      captures:
+        1: punctuation.section.interpolation.begin.http
+        2: support.function.http
+        3: variable.parameter.http
+        4: punctuation.section.interpolation.end.http
+
+  values:
+    - include: variables
+    # "key":
+    - match: '("(?:[^"\\]|\\.)*")\s*(:)'
+      captures:
+        1: string.quoted.double.key.http
+        2: punctuation.separator.http
+    - match: '"(?:[^"\\]|\\.)*"'
+      scope: string.quoted.double.http
+    - match: '\b(true|false|null)\b'
+      scope: constant.language.http
+    - match: '-?\b\d+(\.\d+)?([eE][+-]?\d+)?\b'
+      scope: constant.numeric.http

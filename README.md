@@ -510,6 +510,31 @@ preview open, showing the saved file; select text in it and Cmd+C to copy. Links
 other Markdown files open in the preview itself (`#heading` links scroll there), and a
 breadcrumb bar shows the files you followed to get there; click one to go back.
 
+## HTTP request files
+
+Write requests in an `.http` file next to your code, put the caret in one and press
+**Alt+Enter** (**HTTP: Send Request**, also in the Tools menu). The response (status,
+time, headers and the body, with JSON indented) shows in a tab to the right, which the
+next request reuses.
+
+```http
+@host = http://localhost:8080
+
+### Create a note
+POST {{host}}/notes
+Content-Type: application/json
+
+{"title": "first"}
+
+### List notes
+GET {{host}}/notes
+Authorization: Bearer {{$env API_TOKEN}}
+```
+
+`###` starts a request (its name after it), `@name = value` defines a variable for
+`{{name}}`, `{{$env NAME}}` reads an environment variable, and a body line `< file.json`
+sends that file.
+
 ## Console
 
 "View: Show Console" in the command palette (or View → Show Console) shows the app log: status

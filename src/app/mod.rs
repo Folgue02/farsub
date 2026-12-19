@@ -42,6 +42,7 @@ mod fetch;
 mod git;
 mod find;
 mod groups;
+mod http;
 mod helpers;
 mod hover;
 mod info;
@@ -82,6 +83,9 @@ pub enum AppEvent {
     WakaTime(crate::wakatime::Event),
     /// Fill From URL finished (buffer id, URL, the text or an error).
     Fetched(usize, String, Result<String, String>),
+    /// An HTTP request finished (the `.http` buffer's id, the request, what came back,
+    /// how long it took).
+    HttpDone(usize, Box<crate::http::Request>, crate::http::Outcome, std::time::Duration),
     /// A file's committed lines arrived (None: not tracked).
     GitBase(PathBuf, Option<Vec<String>>),
 }
