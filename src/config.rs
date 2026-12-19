@@ -300,6 +300,23 @@ pub struct InstallSpec {
     /// server's executable.
     #[serde(default)]
     pub wrapper: Option<Wrapper>,
+    /// Single files downloaded into the install folder as they are, after the main
+    /// source (`[[install.files]] url = "…", path = "lombok.jar"`): agents, extensions.
+    #[serde(default)]
+    pub files: Vec<FileDownload>,
+    /// Raised when the recipe changes in a way an existing install lacks (a new file, new
+    /// launcher arguments): installs made by an older revision count as not installed,
+    /// so the server is offered for installing again.
+    #[serde(default)]
+    pub revision: u32,
+}
+
+/// `[[install.files]]`: one file downloaded as it is.
+#[derive(Clone, Debug, Deserialize, Default, PartialEq, schemars::JsonSchema)]
+pub struct FileDownload {
+    pub url: String,
+    /// Where to save it, relative to the install folder.
+    pub path: String,
 }
 
 /// `[[install.run]]`: one command of an install.

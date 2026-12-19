@@ -240,7 +240,7 @@ FarSub, or found on PATH) runs. Built-in definitions:
 | Vim script | vimls | yes (npm) |
 | Prisma | prismals | yes (npm) |
 | CMake | cmake_ls | yes (pip) |
-| Java | jdtls | yes (eclipse.org; needs Java 21+) |
+| Java | jdtls | yes (eclipse.org; needs Java 21+; with Lombok support) |
 | Kotlin | kotlin_lsp (JetBrains), kotlin_language_server | yes (kotlin_lsp brings its own Java, ~370 MB; the other needs Java ≤ 21) |
 | Scala | metals | yes (Coursier; needs Java) |
 | Ruby | ruby_lsp, solargraph | yes (gem, into FarSub's folder; needs Ruby) |

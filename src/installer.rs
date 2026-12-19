@@ -32,7 +32,17 @@ fn exe(name: &str) -> String {
 /// Path of the server's executable if the manager installed it.
 pub fn installed_bin(data: &Path, s: &ServerConfig) -> Option<PathBuf> {
     let marker = server_dir(data, &s.name).join(MARKER);
-    let bin = PathBuf::from(std::fs::read_to_string(marker).ok()?.trim());
+    let text = std::fs::read_to_string(marker).ok()?;
+    let mut lines = text.lines();
+    let bin = PathBuf::from(lines.next()?.trim());
+    // Made by an older revision of the recipe: missing what the current one adds.
+    let made_by: u32 = lines
+        .find_map(|l| l.strip_prefix("revision "))
+        .and_then(|r| r.trim().parse().ok())
+        .unwrap_or(0);
+    if s.install.as_ref().is_some_and(|i| i.revision > made_by) {
+        return None;
+    }
     // Made by npm, but the server doesn't install from npm anymore (taplo's npm build has
     // no language server): stale, so it's installed again the current way.
     let from_npm = bin.components().any(|c| c.as_os_str() == "node_modules");
@@ -114,8 +124,11 @@ pub fn run_install(data: &Path, s: &ServerConfig, log: &dyn Fn(String)) -> Resul
     if !bin.is_file() {
         return Err(format!("install finished but {} is missing", bin.display()));
     }
-    std::fs::write(dir.join(MARKER), bin.to_string_lossy().as_bytes())
-        .map_err(|e| e.to_string())?;
+    std::fs::write(
+        dir.join(MARKER),
+        format!("{}\nrevision {}\n", bin.to_string_lossy(), spec.revision),
+    )
+    .map_err(|e| e.to_string())?;
     log(format!("installed {}", bin.display()));
     Ok(bin)
 }
@@ -143,6 +156,9 @@ fn install_into(
     let main = install_source(dir, spec, bin, find, log)?;
     if main.is_none() && spec.run.is_empty() && spec.wrapper.is_none() {
         return Err("the [install] section names no source (npm, pip, cargo, go, github, url, run or script)".into());
+    }
+    for f in &spec.files {
+        download_file(dir, f, log)?;
     }
     for step in &spec.run {
         run_step(dir, step, log)?;
@@ -399,6 +415,23 @@ pub(crate) fn http_get(url: &str) -> Result<ureq::Response, String> {
         }
     }
     req.call().map_err(|e| format!("{url}: {e}"))
+}
+
+/// `[[install.files]]`: a file saved as it is under the install folder.
+fn download_file(dir: &Path, f: &crate::config::FileDownload, log: &dyn Fn(String)) -> Result<(), String> {
+    let rel = Path::new(&f.path);
+    if rel.is_absolute() || rel.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+        return Err(format!("[[install.files]] path must stay inside the install folder: {}", f.path));
+    }
+    log(format!("downloading {}", f.url));
+    let to = dir.join(rel);
+    if let Some(p) = to.parent() {
+        std::fs::create_dir_all(p).map_err(|e| e.to_string())?;
+    }
+    let mut reader = http_get(&f.url)?.into_reader();
+    let mut out = std::fs::File::create(&to).map_err(|e| e.to_string())?;
+    std::io::copy(&mut reader, &mut out).map_err(|e| format!("download failed: {e}"))?;
+    Ok(())
 }
 
 /// Download the release asset matching this platform, extract it and return the
@@ -834,6 +867,44 @@ mod tests {
         s.install.as_mut().unwrap().npm = vec!["@taplo/cli".into()];
         assert_eq!(installed_bin(&data, &s), Some(bin));
         let _ = std::fs::remove_dir_all(&data);
+    }
+
+    /// An install made by an older revision of its recipe (jdtls before Lombok) counts as
+    /// not installed; one made by the current revision (written in the marker) does.
+    #[test]
+    fn installs_from_an_older_recipe_revision_are_stale() {
+        let data = std::env::temp_dir().join(format!("farsub-rev-{}", std::process::id()));
+        let dir = server_dir(&data, "jdtls");
+        let bin = dir.join("launch-jdtls");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&bin, "").unwrap();
+        let s = crate::config::Config::builtin().server("jdtls").unwrap().clone();
+        let spec = s.install.as_ref().unwrap();
+        assert!(spec.revision >= 1);
+        assert!(spec.files.iter().any(|f| f.path == "lombok.jar"));
+        assert!(spec.wrapper.as_ref().unwrap().args.iter().any(|a| a == "-javaagent:{dir}/lombok.jar"));
+        // A marker from before revisions (just the path).
+        std::fs::write(dir.join(MARKER), bin.display().to_string()).unwrap();
+        assert!(installed_bin(&data, &s).is_none(), "made before Lombok");
+        std::fs::write(dir.join(MARKER), format!("{}\nrevision {}\n", bin.display(), spec.revision)).unwrap();
+        assert_eq!(installed_bin(&data, &s), Some(bin.clone()));
+        // Servers whose recipe never changed (revision 0) still accept old markers.
+        let mut plain = s.clone();
+        plain.install.as_mut().unwrap().revision = 0;
+        std::fs::write(dir.join(MARKER), bin.display().to_string()).unwrap();
+        assert_eq!(installed_bin(&data, &plain), Some(bin));
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    /// `[[install.files]]` paths stay inside the install folder.
+    #[test]
+    fn install_files_stay_inside_the_folder() {
+        let dir = std::env::temp_dir().join(format!("farsub-files-{}", std::process::id()));
+        for bad in ["../x.jar", "/tmp/x.jar"] {
+            let f = crate::config::FileDownload { url: "https://example.invalid/x".into(), path: bad.into() };
+            let e = download_file(&dir, &f, &|_| {}).unwrap_err();
+            assert!(e.contains("inside the install folder"), "{e}");
+        }
     }
 
     /// Real npm install of bash-language-server (network). Run with --ignored.

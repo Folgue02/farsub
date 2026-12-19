@@ -45,6 +45,18 @@
   runs a program with fixed arguments and environment (`{dir}`, `{os}` = mac/linux/win,
   `{arm}`, `*` globs resolved at install time, `{root_id}` filled in per project when the
   server starts). Java servers and jdtls start through one, so no Python is needed.
+  `[[install.files]]` downloads single files as they are into the install folder (`url`,
+  `path`, which must stay inside it), before the launcher is written.
+- `revision` in `[install]`: raised when a recipe gains something an existing install
+  lacks. The install marker records the revision it was made with, and an install from an
+  older revision counts as not installed, so the server is offered for installing again
+  (and `auto_install` reinstalls it). Recipes that never changed are revision 0, and older
+  markers without a revision still count for them.
+- jdtls starts with Lombok's agent (`-javaagent:{dir}/lombok.jar`, downloaded from
+  projectlombok.org at install, revision 1). Without it, every getter, builder and
+  constructor Lombok generates shows as an error in projects that use Lombok (most Spring
+  Boot projects; checked on a Maven and a Gradle Spring Boot 4.2 project). It does nothing
+  in projects without Lombok.
 - Finding programs on Windows: commands are looked up with the executable extensions
   (`PATHEXT`: `.exe`, `.cmd`, `.bat`…), so `npm`, `java` or a server installed by hand
   are found; also in `%APPDATA%\npm`, Scoop's shims, `~/.dotnet/tools`, and (everywhere)
