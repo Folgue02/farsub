@@ -1,5 +1,20 @@
 # Releases
 
+## Branches
+
+Light gitflow (decided 2026-12-19):
+- `master` holds released versions only: each release is a merge from `develop`, followed
+  by the version bump and its tag on `master`.
+- `develop` is where finished work comes together. New work starts from it.
+- `feature/<name>` branches hold one piece of work each, start from `develop` and merge
+  back into it when done.
+- A fix that can't wait for the next release is a `hotfix/<name>` branch from `master`,
+  released from `master` and merged into `develop` too. There are no release branches.
+- Releasing: merge `develop` into `master`, run `scripts/bump-version.sh` there, push
+  `master` and the tag, then merge `master` back into `develop` so it has the bump.
+
+## Versions and builds
+
 - Versions are semver tags `vX.Y.Z`; `scripts/bump-version.sh` sets `Cargo.toml` and
   makes the tag. Releases are GitHub **pre-releases** while the version is 0.x.
 - Pushing a tag runs the Release workflow (`.github/workflows/release.yml`, decided
