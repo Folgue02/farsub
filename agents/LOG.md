@@ -2,6 +2,35 @@
 
 Newest first. One entry per session; the commits hold the details.
 
+## 2026-12-20: completion keeps up with typing and Backspace; hover popup
+
+Branch: `feature/completion-session` (from `develop`), on the owner's Linux machine.
+
+- The owner (Spring Boot project) reported: the list kept filtering old results until
+  Ctrl+Space, and after a typo (`sessionCreat` + a wrong letter) Backspace never brought
+  `sessionCreation` back. The first was the build lacking `feature/jpa-completion`
+  (checked with real jdtls: `develop` refreshes). The second was FarSub's: a list with no
+  matches was dropped, and deleting never asked again; also the list only opened at the
+  third letter.
+- Fixed: a list with no matches stays hidden instead of being dropped; deleting back
+  before where the list was asked for asks again; suggestions open from the first
+  letter. Owner asked for the usual behavior of editors, not something new.
+- Tests: `completion_survives_typos_and_backspace` (fake server). Verified with real
+  jdtls on a small JDK-only project: `S` opens the list, `StringBuildex` hides it,
+  Backspace shows `StringBuilder` at once.
+- Found on the way: an answer for a word the cursor had already left (`2` then `)`)
+  opened a list; such late answers are now dropped.
+- Hover popup (owner: "can't be scrolled, no highlighting"): the server's Markdown is
+  drawn with egui_commonmark (as the preview), code blocks highlighted with FarSub's own
+  highlighter and theme (`HoverPart`, `App::hover_parts`); code items jdtls marks as Java
+  become Java code blocks. The popup scrolls (60% of the editor at most) and takes the
+  wheel from the editor. Test: `hover_highlights_code_and_scrolls` (fake server);
+  checked with real jdtls on `computeIfAbsent`.
+- `tasks_run_in_a_terminal_and_output_links_open_files` fails on this machine with and
+  without these changes (not looked into). `lakescript_signature_help_through_the_gui`
+  failed once in a full run and passed when rerun.
+- Merged into `develop` and pushed.
+
 ## 2026-12-20: completion of annotations (`@Id`)
 
 Branch: `feature/jpa-completion` (from `develop`).

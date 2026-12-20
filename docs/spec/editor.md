@@ -247,6 +247,13 @@
   info; diagnostics under the pointer are listed on top in their severity color. Works
   without a server for diagnostics alone. The popup closes when the pointer leaves both the
   word and the popup, on typing, or on Esc. Cmd+I shows the same at the cursor.
+- **The hover popup's text** (decided 2026-12-20): the server's Markdown is drawn as in
+  the Markdown preview (headings, bold, lists, inline code, links), and its code blocks
+  (a signature, an example) are highlighted with the editor's theme, as the language
+  the block names (```` ```java ````, or code the server marks as Java), else as the
+  file's. It's at most 60% of the editor tall; a longer text scrolls inside it with the
+  wheel (the editor under it doesn't scroll), and its text can be selected. It goes
+  above the symbol when it fits there, else below.
 - Right-click moves the cursor to the click (unless it lands inside the selection, which is
   kept) and opens the editor context menu.
 

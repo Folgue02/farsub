@@ -55,9 +55,14 @@ impl App {
         });
         c.shown = scored.into_iter().map(|s| s.1).collect();
         c.sel = None;
-        if c.shown.is_empty() {
-            self.completion = None;
-        }
+        // Nothing matches: the list hides but stays, so deleting the typo shows it again.
+    }
+
+    /// The completion list is on screen (open, with something matching).
+    pub(super) fn comp_visible(&self) -> bool {
+        self.completion
+            .as_ref()
+            .is_some_and(|c| !c.shown.is_empty())
     }
 
     #[cfg(test)]

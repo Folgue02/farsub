@@ -1,6 +1,7 @@
 //! GUI: completion, hover and signature help popups.
 
 use super::*;
+use crate::app::HoverPart;
 
 impl Gui {
     pub(super) fn draw_completion(
@@ -101,68 +102,99 @@ impl Gui {
         }
     }
 
-    pub(super) fn draw_hover(&mut self, p: &Painter, editor: Rect, at: Pos2, c: &Palette) {
-        let Some(hv) = &self.app.hover else { return };
+    /// The hover popup: diagnostics, then the server's text (Markdown, code blocks
+    /// highlighted like the editor), in a box that scrolls when it's taller than 60% of
+    /// the editor. Above `at` when there's room, else below.
+    pub(super) fn draw_hover(&mut self, ui: &egui::Ui, editor: Rect, at: Pos2, c: &Palette) {
+        let Some(hv) = self.app.hover.clone() else { return };
         let max_w = (editor.width() - 40.0).min(640.0);
-        let mut job = LayoutJob::default();
-        job.wrap.max_width = max_w;
-        let mono = FontId::monospace(12.5);
-        // Diagnostics first (colored by severity), then the server's hover text.
-        for (sev, msg) in &hv.diagnostics {
-            let col = match sev {
-                1 => c.err,
-                2 => c.warn,
-                _ => c.info,
-            };
-            job.append(
-                &format!("{msg}\n"),
-                0.0,
-                egui::TextFormat {
-                    font_id: FontId::proportional(13.0),
-                    color: col,
-                    ..Default::default()
-                },
-            );
+        let max_h = (editor.height() * 0.6).max(60.0);
+        // Its size places it: the first frame of new text only measures it, out of sight.
+        let key = (hv.anchor, hv.parts.len(), hv.diagnostics.len());
+        let last = self.hover_size.filter(|(k, _)| *k == key).map(|(_, s)| s);
+        let (pos, pivot) = match last {
+            None => (Pos2::new(-10_000.0, -10_000.0), egui::Align2::LEFT_TOP),
+            Some(s) => {
+                let above = at.y - s.y - 4.0 >= editor.top();
+                let x = at.x.clamp(editor.left() + 4.0, (editor.right() - s.x - 4.0).max(editor.left()));
+                if above {
+                    (Pos2::new(x, at.y - 4.0), egui::Align2::LEFT_BOTTOM)
+                } else {
+                    (Pos2::new(x, at.y + 26.0), egui::Align2::LEFT_TOP)
+                }
+            }
+        };
+        let code_bg = mix(c.pop, c.fg, 0.05);
+        let resp = egui::Area::new(Id::unique("hover-popup"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(pos)
+            .pivot(pivot)
+            .constrain(false)
+            .show(ui.ctx(), |ui| {
+                egui::Frame::new()
+                    .fill(c.pop)
+                    .stroke(Stroke::new(1.0, c.border))
+                    .corner_radius(4.0)
+                    .shadow(egui::Shadow {
+                        offset: [0, 3],
+                        blur: 8,
+                        spread: 0,
+                        color: Color32::from_black_alpha(80),
+                    })
+                    .inner_margin(egui::Margin::symmetric(10, 8))
+                    .show(ui, |ui| {
+                        ui.set_max_width(max_w);
+                        hover_style(ui, c);
+                        egui::ScrollArea::vertical()
+                            .max_height(max_h - 16.0)
+                            .auto_shrink([true, true])
+                            .show(ui, |ui| {
+                                ui.set_max_width(max_w);
+                                for (sev, msg) in &hv.diagnostics {
+                                    let col = match sev {
+                                        1 => c.err,
+                                        2 => c.warn,
+                                        _ => c.info,
+                                    };
+                                    ui.label(egui::RichText::new(msg).color(col));
+                                }
+                                if !hv.diagnostics.is_empty() && !hv.parts.is_empty() {
+                                    ui.separator();
+                                }
+                                for (i, part) in hv.parts.iter().enumerate() {
+                                    ui.push_id(i, |ui| match part {
+                                        HoverPart::Text(md) => {
+                                            egui_commonmark::CommonMarkViewer::new()
+                                                .show(ui, &mut self.md_cache, md);
+                                        }
+                                        HoverPart::Code(lines, spans) => {
+                                            let job = code_job(lines, spans, c.fg, max_w);
+                                            egui::Frame::new()
+                                                .fill(code_bg)
+                                                .corner_radius(3.0)
+                                                .inner_margin(egui::Margin::symmetric(6, 4))
+                                                .show(ui, |ui| {
+                                                    ui.add(egui::Label::new(job).selectable(true));
+                                                });
+                                        }
+                                    });
+                                }
+                            });
+                    });
+            })
+            .response;
+        let r = resp.rect;
+        self.hover_size = Some((key, r.size()));
+        if last.is_none_or(|l| (l - r.size()).length() > 0.5) {
+            ui.ctx().request_repaint();
         }
-        if !hv.diagnostics.is_empty() && !hv.lines.is_empty() {
-            job.append(
-                "\n",
-                0.0,
-                egui::TextFormat {
-                    font_id: FontId::proportional(6.0),
-                    color: c.dim,
-                    ..Default::default()
-                },
-            );
+        if last.is_none() {
+            return;
         }
-        job.append(
-            &hv.lines.join("\n"),
-            0.0,
-            egui::TextFormat {
-                font_id: mono,
-                color: c.fg,
-                ..Default::default()
-            },
-        );
-        let g = p.layout_job(job);
-        let size = g.size() + Vec2::new(20.0, 16.0);
-        let h = size.y.min(editor.height() * 0.6);
-        let x = at.x.clamp(
-            editor.left() + 4.0,
-            (editor.right() - size.x - 4.0).max(editor.left()),
-        );
-        let above = at.y - h - 4.0 >= editor.top();
-        let y = if above { at.y - h - 4.0 } else { at.y + 26.0 };
-        let r = Rect::from_min_size(Pos2::new(x, y), Vec2::new(size.x, h));
-        p.rect_filled(
-            r.translate(Vec2::new(0.0, 3.0)),
-            6.0,
-            Color32::from_black_alpha(80),
-        );
-        p.rect_filled(r, 4.0, c.pop);
-        p.rect_stroke(r, 4.0, Stroke::new(1.0, c.border), StrokeKind::Inside);
-        p.with_clip_rect(r.shrink(4.0))
-            .galley(r.min + Vec2::new(10.0, 8.0), g, c.fg);
+        // The editor below doesn't take the wheel or the pointer there.
+        ui.ctx().data_mut(|d| {
+            d.get_temp_mut_or_default::<Vec<Rect>>(Id::unique(POPUPS_NEXT)).push(r)
+        });
         self.hover_rect = Some(r);
     }
 
@@ -233,5 +265,79 @@ impl Gui {
         p.with_clip_rect(r.shrink(4.0))
             .galley(r.min + Vec2::new(10.0, 6.0), g, c.fg);
         Some(r)
+    }
+}
+
+/// Text styles inside the hover popup: the interface font for prose, the editor's
+/// monospace for code.
+fn hover_style(ui: &mut egui::Ui, c: &Palette) {
+    use egui::TextStyle;
+    let st = ui.style_mut();
+    st.text_styles.insert(TextStyle::Body, FontId::proportional(13.0));
+    st.text_styles.insert(TextStyle::Monospace, FontId::monospace(12.5));
+    st.text_styles.insert(TextStyle::Heading, FontId::proportional(16.0));
+    st.text_styles.insert(TextStyle::Small, FontId::proportional(11.5));
+    st.spacing.item_spacing.y = 4.0;
+    let v = &mut st.visuals;
+    v.override_text_color = None;
+    v.widgets.noninteractive.fg_stroke.color = c.fg;
+    v.widgets.inactive.fg_stroke.color = c.fg;
+    v.hyperlink_color = c.info;
+    v.code_bg_color = mix(c.pop, c.fg, 0.08);
+    v.extreme_bg_color = mix(c.pop, c.fg, 0.05);
+    v.widgets.noninteractive.bg_stroke.color = c.border;
+    v.selection.bg_fill = c.sel;
+}
+
+/// A highlighted code block: each line's spans (byte ranges) in the theme's styles.
+fn code_job(
+    lines: &[String],
+    spans: &[Vec<crate::highlight::Span>],
+    fg: Color32,
+    max_w: f32,
+) -> LayoutJob {
+    let mono = FontId::monospace(12.5);
+    let plain = egui::TextFormat {
+        font_id: mono.clone(),
+        color: fg,
+        ..Default::default()
+    };
+    let mut job = LayoutJob::default();
+    job.wrap.max_width = max_w - 32.0;
+    for (n, line) in lines.iter().enumerate() {
+        let mut at = 0;
+        let mut sp: Vec<&crate::highlight::Span> = spans.get(n).map(|v| v.iter().collect()).unwrap_or_default();
+        sp.sort_by_key(|s| s.0);
+        for &&(a, z, st) in &sp {
+            let (a, z) = (a.min(line.len()), z.min(line.len()));
+            if a < at || !line.is_char_boundary(a) || !line.is_char_boundary(z) {
+                continue;
+            }
+            job.append(&line[at..a], 0.0, plain.clone());
+            job.append(
+                &line[a..z],
+                0.0,
+                egui::TextFormat {
+                    font_id: mono.clone(),
+                    color: st.fg,
+                    italics: st.italic,
+                    underline: if st.underline { Stroke::new(1.0, st.fg) } else { Stroke::NONE },
+                    ..Default::default()
+                },
+            );
+            at = z;
+        }
+        job.append(&line[at..], 0.0, plain.clone());
+        if n + 1 < lines.len() {
+            job.append("\n", 0.0, plain.clone());
+        }
+    }
+    job
+}
+
+#[cfg(test)]
+impl Gui {
+    pub(crate) fn hover_rect_for_test(&self) -> Option<Rect> {
+        self.hover_rect
     }
 }
