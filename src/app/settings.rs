@@ -307,6 +307,9 @@ impl App {
             self.msg(format!("Config error: {e}"));
         }
         self.reload_syntax();
+        // `show_hidden_files` may have changed (unchanged roots don't relist).
+        self.tree
+            .set_roots(self.project.folders.clone(), self.show_hidden());
         for b in &mut self.buffers {
             b.hl.invalidate(0);
         }

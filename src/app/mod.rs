@@ -510,7 +510,8 @@ pub struct App {
     pub config: Config,
     pub focus: Focus,
     pub sidebar_visible: bool,
-    pub show_hidden: bool,
+    /// The `.` key flipped `show_hidden_files` for this window (kept in the session).
+    pub hidden_flipped: bool,
     pub buffers: Vec<Buffer>,
     pub cur: usize,
     next_buf_id: usize,
@@ -684,7 +685,7 @@ impl App {
             focus: Focus::Editor,
             // A window with no folder has nothing for the sidebar: it starts hidden.
             sidebar_visible: config.editor.show_sidebar && has_folders,
-            show_hidden: false,
+            hidden_flipped: false,
             buffers: vec![],
             cur: 0,
             next_buf_id: 1,

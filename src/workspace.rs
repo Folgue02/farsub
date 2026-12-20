@@ -60,8 +60,9 @@ pub struct Workspace {
     pub active: usize,
     #[serde(default = "yes")]
     pub sidebar_visible: bool,
-    #[serde(default)]
-    pub show_hidden: bool,
+    /// The `.` key flipped `show_hidden_files` in this window.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hidden_flipped: bool,
     #[serde(default)]
     pub expanded: Vec<PathBuf>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
