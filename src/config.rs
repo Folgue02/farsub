@@ -45,6 +45,9 @@ pub struct EditorConfig {
     pub show_sidebar: bool,
     /// Show the menu bar inside the window (macOS uses the system menu bar instead).
     pub show_menu_bar: bool,
+    /// List hidden files and folders (names starting with a dot) in the sidebar. A
+    /// project's `[settings]` can turn it off; the `.` key flips it for the window.
+    pub show_hidden_files: bool,
     /// Animate sidebar folders opening/closing.
     pub animations: bool,
     /// Opening a file selects it in the sidebar (expanding its folders) and scrolls to it.
@@ -119,6 +122,7 @@ impl Default for EditorConfig {
             show_sidebar: true,
             // macOS gets the native menu bar instead.
             show_menu_bar: !cfg!(target_os = "macos"),
+            show_hidden_files: true,
             animations: true,
             reveal_opened_file: true,
             indent_guides: true,
@@ -1128,6 +1132,9 @@ use_tabs = false
 show_sidebar = true
 # In-window menu bar (macOS uses the system menu bar either way).
 # show_menu_bar = true
+# List dot files and folders (.env, .github…) in the sidebar. A project can set it to false
+# in its [settings]; the `.` key in the sidebar flips it for the window.
+show_hidden_files = true
 animations = true
 # Opening a file selects it in the sidebar, expanding its folders and scrolling to it.
 reveal_opened_file = true

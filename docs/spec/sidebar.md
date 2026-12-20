@@ -1,5 +1,10 @@
 # Sidebar
 
+- **Dot files** (decided 2026-12-20): files and folders whose names start with a dot
+  (`.env`, `.github`, `.gitignore`) are listed by default (`show_hidden_files = true`).
+  A project hides them with `show_hidden_files = false` in its `[settings]` (the global
+  config can too), and its exclude patterns still hide single names. The `.` key flips
+  it for the window, and the session remembers that. `.git` is never listed.
 - **Scrolling sideways** (decided 2026-12-19): names wider than the sidebar (long Java
   class names, deep folders) scroll into view sideways with a trackpad or Shift+wheel,
   up to the end of the widest row on screen. When nothing is too wide, it doesn't move,

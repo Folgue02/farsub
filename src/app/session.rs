@@ -64,7 +64,7 @@ impl App {
         let _ = self.rebuild_keys_and_menus();
         self.syn.set_theme(&self.config.editor.theme);
         self.tree
-            .set_roots(self.project.folders.clone(), self.show_hidden);
+            .set_roots(self.project.folders.clone(), self.show_hidden());
         self.restore_workspace();
         self.recent.touch(&self.project);
         self.recent.save(self.config.data_dir.as_deref());
@@ -80,7 +80,7 @@ impl App {
         }
         self.project_stamp = self.project_stamp_now();
         self.tree
-            .set_roots(self.project.folders.clone(), self.show_hidden);
+            .set_roots(self.project.folders.clone(), self.show_hidden());
         self.files.clear();
         self.sidebar_visible = !self.project.folders.is_empty();
     }
@@ -137,7 +137,7 @@ impl App {
                     self.restart_lsp();
                 }
                 self.tree
-                    .set_roots(self.project.folders.clone(), self.show_hidden);
+                    .set_roots(self.project.folders.clone(), self.show_hidden());
                 self.files.clear();
                 self.msg("Project reloaded");
             }
@@ -216,7 +216,7 @@ impl App {
             // The active tab's place among the kept ones.
             active: self.buffers.iter().take(self.cur).filter(kept).count(),
             sidebar_visible: self.sidebar_visible,
-            show_hidden: self.show_hidden,
+            hidden_flipped: self.hidden_flipped,
             expanded,
             search: self.search.clone(),
             closed: self.closed.iter().rev().take(20).rev().cloned().collect(),
@@ -348,7 +348,7 @@ impl App {
             self.set_cur(active);
         }
         self.sidebar_visible = ws.sidebar_visible && !self.project.folders.is_empty();
-        self.show_hidden = ws.show_hidden;
+        self.hidden_flipped = ws.hidden_flipped;
         for e in &ws.expanded {
             let s = e.to_string_lossy();
             if let Some(root) = s.strip_prefix('!') {
@@ -358,7 +358,7 @@ impl App {
             }
         }
         self.tree
-            .set_roots(self.project.folders.clone(), self.show_hidden);
+            .set_roots(self.project.folders.clone(), self.show_hidden());
         self.tree.rebuild();
         self.search = ws.search.clone();
         self.find_opts = ws.find_options;

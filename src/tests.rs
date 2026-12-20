@@ -42,6 +42,8 @@ fn test_config(root: &Path) -> Config {
         word_wrap: false,
         // Tests never download or compile anything unless they ask to.
         auto_install: false,
+        // The test's own config and data folders (below) are dot folders in the project.
+        show_hidden_files: false,
         ..EditorConfig::default()
     };
     // Never touch the user's real config or data folders.
@@ -1004,6 +1006,53 @@ fn sidebar_hover_and_folder_animation() {
         "children stay while closing"
     );
     assert!(wait(&mut h, 2, |g| g.app.tree.nodes.len() == 3));
+}
+
+/// Dot files are listed by default; a project's `[settings]` can hide them, and the
+/// `.` key flips that for the window (kept in the session).
+#[test]
+fn sidebar_lists_dot_files_unless_the_project_hides_them() {
+    let d = project("dotfiles", &[(".env", "A=1\n"), (".github/ci.yml", ""), ("main.rs", "")]);
+    let names = |g: &Gui| -> Vec<String> {
+        g.app.tree.nodes.iter().skip(1).map(|n| n.name.clone()).collect()
+    };
+    let mut cfg = test_config(&d);
+    cfg.editor.show_hidden_files = true;
+    assert!(Config::builtin().editor.show_hidden_files, "the default");
+    let gui = Gui::headless(d.clone(), cfg);
+    let mut h = Harness::builder()
+        .with_size(egui::Vec2::new(1200.0, 720.0))
+        .with_accessibility_check(false)
+        .wgpu()
+        .build_ui_state(|ui, g: &mut Gui| g.frame(ui), gui);
+    steps(&mut h, 2);
+    press(&mut h, CMD, Key::Num0);
+    assert!(wait(&mut h, 2, |g| names(g).contains(&".env".to_string())), "{:?}", names(h.state()));
+    assert!(names(h.state()).contains(&".github".to_string()));
+    // A project file that says otherwise.
+    std::fs::write(
+        d.join("p.farsub-project"),
+        "[[folders]]\npath = \".\"\n[settings]\nshow_hidden_files = false\n",
+    )
+    .unwrap();
+    let p = crate::project::Project::load(&d.join("p.farsub-project")).unwrap();
+    h.state_mut().app.switch_project(p);
+    h.state_mut().app.run(crate::commands::Command::FocusSidebar);
+    steps(&mut h, 2);
+    // A new project's session: its folder may start closed.
+    h.state_mut().app.tree.expanded.insert(d.clone());
+    h.state_mut().app.tree.rebuild();
+    assert!(
+        wait(&mut h, 2, |g| names(g).contains(&"main.rs".to_string())
+            && !names(g).iter().any(|n| n.starts_with('.'))),
+        "{:?}",
+        names(h.state())
+    );
+    // `.` shows them again in this window.
+    h.state_mut().app.run(crate::commands::Command::FocusSidebar);
+    typ(&mut h, ".");
+    assert!(wait(&mut h, 2, |g| names(g).contains(&".env".to_string())), "{:?}", names(h.state()));
+    assert!(h.state().app.hidden_flipped);
 }
 
 #[test]

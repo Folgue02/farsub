@@ -5,13 +5,19 @@ use super::*;
 impl App {
     // ===================================================================== sidebar
 
+    /// Dot files are listed: `show_hidden_files` (the project's settings can turn it
+    /// off), flipped by the `.` key.
+    pub fn show_hidden(&self) -> bool {
+        self.config.editor.show_hidden_files != self.hidden_flipped
+    }
+
     pub(super) fn focus_sidebar(&mut self) {
         self.sidebar_visible = true;
         self.focus = Focus::Sidebar;
         self.completion = None;
         self.hover = None;
         self.tree
-            .set_roots(self.project.folders.clone(), self.show_hidden);
+            .set_roots(self.project.folders.clone(), self.show_hidden());
         let cur = self.tab_file();
         if let Some(p) = cur
             && self.tree_revealed.as_ref() != Some(&p)

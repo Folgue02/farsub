@@ -201,10 +201,10 @@ impl App {
                 self.focus_sidebar();
             }
             ToggleHidden => {
-                self.show_hidden = !self.show_hidden;
+                self.hidden_flipped = !self.hidden_flipped;
                 self.tree
-                    .set_roots(self.project.folders.clone(), self.show_hidden);
-                let s = if self.show_hidden { "shown" } else { "hidden" };
+                    .set_roots(self.project.folders.clone(), self.show_hidden());
+                let s = if self.show_hidden() { "shown" } else { "hidden" };
                 self.msg(format!("Hidden files {s}"));
             }
             RefreshSidebar => {

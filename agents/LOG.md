@@ -2,6 +2,21 @@
 
 Newest first. One entry per session; the commits hold the details.
 
+## 2026-12-20: the sidebar lists dot files
+
+Branch: `feature/show-dotfiles` (from `develop`), on the owner's Linux machine.
+
+- Owner: show dot files in the sidebar by default; a project file may say otherwise.
+- New setting `show_hidden_files` (default true), which a project's `[settings]` can set
+  to false. The `.` key now flips that setting for the window (`App.hidden_flipped`,
+  saved in the session as `hidden_flipped`). The old session field `show_hidden` is
+  ignored, so old sessions don't keep hiding them.
+- Goto Anything and Find in Files still skip dot files (unchanged).
+- Tests: `sidebar_lists_dot_files_unless_the_project_hides_them`. `test_config` sets
+  `show_hidden_files = false`: the test's own `.farsub-test-*` folders sit in the project.
+- A `target/` shared with a deleted worktree left a build script pointing at the
+  worktree (`build.rs` panicked reading `runtime/`); `touch build.rs` fixes that.
+
 ## 2026-12-20: method stubs from completion keep the indentation
 
 Branch: `feature/completion-indent` (from `develop`), on the owner's Linux machine.
