@@ -9,6 +9,12 @@
   (newline / indent) and close the list. Esc closes it. Arrow keys and Page Up/Down move
   the editor cursor and close the list. Typing more characters refilters the list and
   clears the selection again.
+- **Partial lists** (fixed 2026-12-20): a server may send only some of the matches and
+  say so (`isIncomplete`; jdtls stops at 50, so after `@` it lists 50 of the hundreds of
+  annotations in a Spring project). While a list is partial, each typed or deleted
+  character asks the server again instead of only filtering what it sent, so `@Id`
+  finds `jakarta.persistence.Id`. Only the answer to the newest request is shown; a late
+  answer to an older one is dropped.
 - **Order** (decided 2026-12-19): items that start with what was typed come first, in
   the server's own order (`sortText`: it knows what fits here, so typing `UUI` in Java
   puts `java.util.UUID` before Jackson's and Hibernate's `UUID…` classes); the other

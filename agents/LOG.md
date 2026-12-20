@@ -2,6 +2,19 @@
 
 Newest first. One entry per session; the commits hold the details.
 
+## 2026-12-20: completion of annotations (`@Id`)
+
+Branch: `feature/jpa-completion` (from `develop`).
+
+- The owner, starting real Spring Boot work, found `@Id` never offered
+  `jakarta.persistence.Id`, even typed fully qualified. Cause (FarSub, not jdtls): jdtls
+  sends at most 50 items and marks the list incomplete; FarSub kept filtering the first
+  50 instead of asking again. Fixed: incomplete lists are asked for again on every edit,
+  and only the newest answer is shown (late answers to older requests replaced the list).
+- Tests: `incomplete_completion_lists_are_asked_for_again` (fake server) and the ignored
+  `jdtls_annotation_completion` (real jdtls: `@Id`, `@jakarta.persistence.I`, `@Colu`,
+  `@GeneratedV`). The Java checklist still passes.
+
 ## 2026-12-19: HTTP files, file moves, Java checklist, agent notes
 
 Branches: `develop`, `feature/file-operations`, `feature/java-checklist`.

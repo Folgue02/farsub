@@ -402,6 +402,9 @@ pub struct Completion {
     pub shown: Vec<usize>,
     /// Nothing is selected until Ctrl+N / Ctrl+P (see docs/SPEC.md §5).
     pub sel: Option<usize>,
+    /// The server sent only part of the matches (`isIncomplete`): typing asks again
+    /// instead of only filtering these.
+    pub incomplete: bool,
 }
 
 pub struct Hover {
@@ -482,6 +485,8 @@ pub struct App {
     pub syn: Syntax,
     pub modal: Option<Modal>,
     pub completion: Option<Completion>,
+    /// Counts completion requests: an answer to an older one (typing went on) is dropped.
+    pub comp_seq: u64,
     pub hover: Option<Hover>,
     pub signature: Option<SignatureHelp>,
     pub status: Option<(String, Instant)>,
@@ -654,6 +659,7 @@ impl App {
             syn,
             modal: None,
             completion: None,
+            comp_seq: 0,
             hover: None,
             signature: None,
             status: None,

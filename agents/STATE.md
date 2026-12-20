@@ -1,6 +1,6 @@
 # State
 
-Last updated: 2026-12-19, end of a session on the owner's Mac.
+Last updated: 2026-12-20, on the owner's Mac.
 
 ## Branches
 
@@ -9,10 +9,10 @@ Latest release: **v0.7.0** (2026-12-14) on `master`.
 | Branch | Where it stands |
 | --- | --- |
 | `master` | v0.7.0. Pushed. |
-| `develop` | **All current work**, pushed to GitHub on 2026-12-19. Start new `feature/*` branches from here. |
+| `develop` | **All current work**, pushed to GitHub (last on 2026-12-20). Start new `feature/*` branches from here. |
 
 Every feature branch (`feature/tasks`, `feature/big-files`, `feature/http-files`,
-`feature/file-operations`, `feature/java-checklist`) is merged into `develop`. They were
+`feature/file-operations`, `feature/java-checklist`, `feature/jpa-completion`) is merged into `develop`. They were
 never pushed and stay only on the owner's Mac; nothing in them is missing from `develop`.
 
 The owner continues from `develop` on another computer.
