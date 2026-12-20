@@ -66,6 +66,11 @@ impl App {
     }
 
     #[cfg(test)]
+    pub fn comp_visible_for_test(&self) -> bool {
+        self.comp_visible()
+    }
+
+    #[cfg(test)]
     pub fn comp_accept_for_test(&mut self) {
         self.comp_accept()
     }
@@ -109,10 +114,15 @@ impl App {
                 col = start.col - e.col + last + if nl == 0 { s.col } else { 0 };
             }
         }
-        let mut edits = vec![(start, end, item.insert.clone())];
+        let insert = if item.adjust_indent {
+            b.indent_inserted(start, &item.insert)
+        } else {
+            item.insert.clone()
+        };
+        let mut edits = vec![(start, end, insert.clone())];
         edits.extend(item.additional.iter().cloned());
         b.apply_edits(edits);
-        let end = crate::editor::end_of(Pos::new(line.max(0) as usize, col), &item.insert);
+        let end = crate::editor::end_of(Pos::new(line.max(0) as usize, col), &insert);
         b.goto(end);
     }
 }

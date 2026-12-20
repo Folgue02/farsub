@@ -600,6 +600,8 @@ impl App {
                             insert,
                             edit_start: start,
                             additional,
+                            adjust_indent: it.insert_text_mode
+                                != Some(lt::InsertTextMode::AS_IS),
                         }
                     })
                     .collect();

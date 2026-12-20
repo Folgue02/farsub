@@ -775,6 +775,49 @@ impl Buffer {
         g
     }
 
+    /// Text going in at `at` (a completion's) whose lines after the first are indented
+    /// relative to it: give them this line's indentation too, and write their leading
+    /// tabs (one level each, as servers send them) and spaces the way this buffer
+    /// indents. LSP's `insertTextMode` adjustIndentation.
+    pub fn indent_inserted(&self, at: Pos, text: &str) -> String {
+        if !text.contains('\n') {
+            return text.to_string();
+        }
+        let ts = self.tab_size.max(1);
+        let tabs = self.indent_unit == "\t";
+        let level = if tabs { ts } else { self.indent_unit.len().max(1) };
+        let line = self.lines.get(at.line).map(String::as_str).unwrap_or("");
+        let base = line
+            .chars()
+            .take(at.col)
+            .take_while(|c| *c == ' ' || *c == '\t')
+            .fold(0, |w, c| if c == '\t' { w + ts - w % ts } else { w + 1 });
+        let mut out = String::new();
+        for (i, l) in text.split('\n').enumerate() {
+            if i == 0 {
+                out.push_str(l);
+                continue;
+            }
+            out.push('\n');
+            if l.trim().is_empty() {
+                continue;
+            }
+            let rest = l.trim_start_matches([' ', '\t']);
+            let own = l[..l.len() - rest.len()]
+                .chars()
+                .fold(0, |w, c| w + if c == '\t' { level } else { 1 });
+            let w = base + own;
+            if tabs {
+                out.push_str(&"\t".repeat(w / ts));
+                out.push_str(&" ".repeat(w % ts));
+            } else {
+                out.push_str(&" ".repeat(w));
+            }
+            out.push_str(rest);
+        }
+        out
+    }
+
     /// Rewrite leading whitespace as tabs or spaces (one undo step). Returns lines changed.
     pub fn convert_indentation(&mut self, to_tabs: bool) -> usize {
         if self.read_only {
@@ -3236,6 +3279,25 @@ mod tests {
         b.move_left(false, false);
         b.delete_forward();
         assert_eq!(b.text(), "é€\r\nb");
+    }
+
+    #[test]
+    fn inserted_text_follows_the_line_indentation() {
+        let mut b = buf("class A {\n    are\n}\n");
+        b.indent_unit = "    ".into();
+        b.tab_size = 4;
+        let t = "@Override\npublic int a() {\n\treturn 0;\n\n}";
+        assert_eq!(
+            b.indent_inserted(Pos::new(1, 4), t),
+            "@Override\n    public int a() {\n        return 0;\n\n    }"
+        );
+        b.indent_unit = "\t".into();
+        b.lines[1] = "\tare".into();
+        assert_eq!(
+            b.indent_inserted(Pos::new(1, 1), t),
+            "@Override\n\tpublic int a() {\n\t\treturn 0;\n\n\t}"
+        );
+        assert_eq!(b.indent_inserted(Pos::new(1, 1), "one line"), "one line");
     }
 
     #[test]
