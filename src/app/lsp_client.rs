@@ -258,10 +258,12 @@ impl App {
     pub(super) fn request_completion(&mut self) {
         let Some(b) = self.buf() else { return };
         let (id, pos) = (b.id, b.cursor);
+        self.comp_seq += 1;
+        let seq = self.comp_seq;
         self.lsp_position_request(
             "textDocument/completion",
             json!({"context": {"triggerKind": 1}}),
-            Pending::Completion { buf: id, pos },
+            Pending::Completion { buf: id, pos, seq },
             "completionProvider",
         );
     }
@@ -517,7 +519,10 @@ impl App {
                     c.on_initialized(caps);
                 }
             }
-            Pending::Completion { buf, pos } => {
+            Pending::Completion { buf, pos, seq } => {
+                if seq != self.comp_seq {
+                    return;
+                }
                 let Some(bi) = self.buf_index(buf) else {
                     return;
                 };
@@ -531,9 +536,9 @@ impl App {
                 let Ok(resp) = serde_json::from_value::<lt::CompletionResponse>(result) else {
                     return;
                 };
-                let list = match resp {
-                    lt::CompletionResponse::Array(a) => a,
-                    lt::CompletionResponse::List(l) => l.items,
+                let (list, incomplete) = match resp {
+                    lt::CompletionResponse::Array(a) => (a, false),
+                    lt::CompletionResponse::List(l) => (l.items, l.is_incomplete),
                 };
                 let items: Vec<CompItem> = list
                     .into_iter()
@@ -594,6 +599,10 @@ impl App {
                     })
                     .collect();
                 if items.is_empty() {
+                    // Asked again while typing: nothing matches any more.
+                    if self.completion.as_ref().is_some_and(|c| c.buf_id == buf) {
+                        self.completion = None;
+                    }
                     return;
                 }
                 let start = b.word_start(b.cursor);
@@ -603,6 +612,7 @@ impl App {
                     items,
                     shown: vec![],
                     sel: None,
+                    incomplete,
                 });
                 self.comp_refilter();
             }

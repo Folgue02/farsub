@@ -4523,6 +4523,7 @@ fn completion_kinds_have_codicons() {
         items,
         shown,
         sel: Some(0),
+        incomplete: false,
     });
     steps(&mut h, 3);
     assert!(h.state().app.completion.is_some());
@@ -5668,6 +5669,7 @@ fn completion_imports_keep_the_cursor_on_the_name() {
             items: vec![item],
             shown: vec![0],
             sel: Some(0),
+            incomplete: false,
         });
         press(&mut h, Modifiers::NONE, Key::Enter);
         let b = h.state().app.buf().unwrap();
@@ -7556,6 +7558,7 @@ def send(m):
     sys.stdout.buffer.write(b"Content-Length: %d\r\n\r\n" % len(b) + b)
     sys.stdout.buffer.flush()
 root = None
+docs = {}
 filters = {"filters": [{"pattern": {"glob": "**/*.fake", "matches": "file"}}]}
 while True:
     m = read()
@@ -7563,7 +7566,7 @@ while True:
     if meth == "initialize":
         root = p["rootUri"][len("file://"):]
         send({"jsonrpc": "2.0", "id": mid, "result": {"capabilities": {
-            "textDocumentSync": 1, "renameProvider": True,
+            "textDocumentSync": 1, "renameProvider": True, "completionProvider": {},
             "workspace": {"fileOperations": {"willRename": filters, "didRename": filters}}}}})
     elif meth == "workspace/willRenameFiles":
         new = os.path.basename(p["files"][0]["newUri"]).split(".")[0]
@@ -7571,6 +7574,17 @@ while True:
         send({"jsonrpc": "2.0", "id": mid, "result": {"changes": {other: [
             {"range": {"start": {"line": 0, "character": 5}, "end": {"line": 0, "character": 8}},
              "newText": new}]}}})
+    elif meth == "textDocument/didOpen":
+        docs[p["textDocument"]["uri"]] = p["textDocument"]["text"]
+    elif meth == "textDocument/didChange":
+        docs[p["textDocument"]["uri"]] = p["contentChanges"][-1]["text"]
+    elif meth == "textDocument/completion":
+        # Only part of the matches, like a big project: one item made of the word so far.
+        line = docs.get(p["textDocument"]["uri"], "").split("\n")[p["position"]["line"]]
+        before = line[:p["position"]["character"]]
+        word = before[len(before.rstrip("abcdefghijklmnopqrstuvwxyz")):]
+        send({"jsonrpc": "2.0", "id": mid, "result": {"isIncomplete": True,
+            "items": [{"label": word + "Zz"}]}})
     elif meth == "workspace/didRenameFiles":
         open(os.path.join(root, "did-rename.log"), "a").write(json.dumps(p) + "\n")
     elif meth == "textDocument/rename":
@@ -8078,4 +8092,157 @@ fn java_checklist_with_jdtls() {
         eprintln!("  {} {name}  — {info}", if *ok { "PASS" } else { "FAIL" });
     }
     assert!(results.iter().all(|r| r.1), "some checks failed");
+}
+
+/// Typing JPA annotations (`@Id`, also fully qualified) in a new class finds them, with jdtls
+/// (its lists stop at 50 items and must be asked for again while typing).
+/// `FARSUB_JAVA_PROJECT=… FARSUB_JDTLS=… cargo test jdtls_annotation_completion -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn jdtls_annotation_completion() {
+    use crate::commands::Command as C;
+    let d = PathBuf::from(std::env::var("FARSUB_JAVA_PROJECT").expect("FARSUB_JAVA_PROJECT"));
+    let jdtls = std::env::var("FARSUB_JDTLS").expect("FARSUB_JDTLS");
+    let pkg = d.join("src/main/java/dev/farsub/notes");
+    let tag = pkg.join("Tag.java");
+    std::fs::write(&tag, "package dev.farsub.notes;\n\npublic class Tag {\n    \n    private Long id;\n}\n").unwrap();
+    let mut cfg = test_config(&d);
+    cfg.merge_str(&format!(
+        r#"
+        [[languages]]
+        name = "java"
+        extensions = ["java"]
+        servers = ["jdtls_here"]
+        [[servers]]
+        name = "jdtls_here"
+        command = "{jdtls}"
+        root_markers = ["pom.xml"]
+        "#
+    ))
+    .unwrap();
+    let gui = Gui::headless(d.clone(), cfg);
+    let mut h = Harness::builder()
+        .with_size(egui::Vec2::new(1200.0, 720.0))
+        .with_accessibility_check(false)
+        .wgpu()
+        .build_ui_state(|ui, g: &mut Gui| g.frame(ui), gui);
+    steps(&mut h, 2);
+    h.state_mut().app.open_file(&tag, true);
+    assert!(wait(&mut h, 120, |g| g.app.lsp.clients.values().any(|c| c.ready)));
+    let mut quiet = Instant::now();
+    let start = Instant::now();
+    while quiet.elapsed() < Duration::from_secs(5) && start.elapsed() < Duration::from_secs(300) {
+        steps(&mut h, 1);
+        if h.state().app.lsp.clients.values().any(|c| c.progress.is_some()) {
+            quiet = Instant::now();
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // Shows the list once the answers have settled; returns the labels shown.
+    let dump = |h: &mut Harness<'static, Gui>, what: &str| -> Vec<String> {
+        let end = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < end {
+            steps(h, 1);
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        let app = &h.state().app;
+        let line = app.buf().map(|b| b.lines[3].clone()).unwrap_or_default();
+        match &app.completion {
+            Some(c) => eprintln!(
+                "{what}: line {line:?}, start {:?}, {} items, shown {}: {}",
+                c.start,
+                c.items.len(),
+                c.shown.len(),
+                c.shown.iter().take(6).map(|&i| format!("{} [{}]", c.items[i].label, c.items[i].filter)).collect::<Vec<_>>().join("; ")
+            ),
+            None => eprintln!("{what}: line {line:?}, no completion list ({:?})", app.status.as_ref().map(|s| &s.0)),
+        }
+        app.completion
+            .as_ref()
+            .map(|c| c.shown.iter().map(|&i| c.items[i].label.clone()).collect())
+            .unwrap_or_default()
+    };
+    let has = |v: &[String], l: &str| v.iter().any(|x| x == l);
+    let reset = |h: &mut Harness<'static, Gui>| {
+        let app = &mut h.state_mut().app;
+        app.completion = None;
+        let b = app.buf_mut().unwrap();
+        let len = crate::editor::char_len(&b.lines[3]);
+        b.apply_edits(vec![(Pos::new(3, 0), Pos::new(3, len), "    ".into())]);
+        b.goto(Pos::new(3, 4));
+        steps(h, 2);
+    };
+    reset(&mut h);
+    typ(&mut h, "@");
+    dump(&mut h, "after @");
+    typ(&mut h, "I");
+    dump(&mut h, "after @I");
+    typ(&mut h, "d");
+    let typed_id = dump(&mut h, "after @Id (typed)");
+    h.state_mut().app.completion = None;
+    h.state_mut().app.run(C::Completion);
+    dump(&mut h, "@Id + Ctrl+Space");
+    reset(&mut h);
+    typ(&mut h, "@jakarta.persistence.");
+    dump(&mut h, "after @jakarta.persistence.");
+    typ(&mut h, "I");
+    let qualified = dump(&mut h, "after @jakarta.persistence.I");
+    reset(&mut h);
+    typ(&mut h, "@Colu");
+    let column = dump(&mut h, "after @Colu");
+    reset(&mut h);
+    typ(&mut h, "@GeneratedV");
+    let generated = dump(&mut h, "after @GeneratedV");
+    assert!(has(&typed_id, "Id - jakarta.persistence"), "@Id: {typed_id:?}");
+    assert!(qualified.iter().any(|l| l.starts_with("Id")), "@jakarta.persistence.I: {qualified:?}");
+    assert!(has(&column, "Column - jakarta.persistence"), "@Colu: {column:?}");
+    assert!(has(&generated, "GeneratedValue - jakarta.persistence"), "@GeneratedV: {generated:?}");
+}
+
+#[test]
+#[cfg(unix)]
+fn incomplete_completion_lists_are_asked_for_again() {
+    let d = project("comp_incomplete", &[("a.fake", "\n")]);
+    let Some(server) = file_ops_server(&d) else {
+        eprintln!("skipped: no python3");
+        return;
+    };
+    let mut cfg = test_config(&d);
+    cfg.merge_str(&format!(
+        r#"
+        [[languages]]
+        name = "fakelang"
+        extensions = ["fake"]
+        servers = ["fake_file_ls"]
+        [[servers]]
+        name = "fake_file_ls"
+        command = "{}"
+        "#,
+        server.display()
+    ))
+    .unwrap();
+    let gui = Gui::headless(d.clone(), cfg);
+    let mut h = Harness::builder()
+        .with_size(egui::Vec2::new(1200.0, 720.0))
+        .with_accessibility_check(false)
+        .wgpu()
+        .build_ui_state(|ui, g: &mut Gui| g.frame(ui), gui);
+    steps(&mut h, 2);
+    h.state_mut().app.open_file(&d.join("a.fake"), true);
+    assert!(wait(&mut h, 10, |g| g.app.lsp.clients.values().any(|c| c.ready)));
+    let first = |g: &Gui| {
+        g.app
+            .completion
+            .as_ref()
+            .and_then(|c| c.shown.first().map(|&i| c.items[i].label.clone()))
+    };
+    typ(&mut h, "abc");
+    assert!(wait(&mut h, 5, |g| first(g).as_deref() == Some("abcZz")));
+    // "abcZz" doesn't match "abcd": the server is asked again rather than the list closing.
+    typ(&mut h, "d");
+    assert!(
+        wait(&mut h, 5, |g| first(g).as_deref() == Some("abcdZz")),
+        "{:?}",
+        first(h.state())
+    );
 }

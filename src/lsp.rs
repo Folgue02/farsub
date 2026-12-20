@@ -17,7 +17,8 @@ use crate::editor::{Pos, char_len};
 #[derive(Clone, Debug)]
 pub enum Pending {
     Initialize,
-    Completion { buf: usize, pos: Pos },
+    /// `seq`: which completion request this is (`App::comp_seq`); only the newest is shown.
+    Completion { buf: usize, pos: Pos, seq: u64 },
     Hover { buf: usize, pos: Pos, mouse: bool },
     Definition,
     References,

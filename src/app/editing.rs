@@ -68,13 +68,21 @@ impl App {
     pub(super) fn after_editor_key(&mut self, typed: Option<char>) {
         let Some(b) = self.buf() else { return };
         let (c, bid) = (b.cursor, b.id);
+        let mut asked = false;
         if let Some(comp) = &self.completion {
             if comp.buf_id != bid || c.line != comp.start.line || c.col < comp.start.col {
                 self.completion = None;
             } else if typed.is_some_and(|ch| !is_word(ch)) {
                 self.completion = None;
             } else {
+                // The server only sent some of the matches: ask again for the new text
+                // (even if none of these match it any more).
+                let again = comp.incomplete;
                 self.comp_refilter();
+                if again {
+                    self.request_completion();
+                    asked = true;
+                }
             }
         }
         if let Some(ch) = typed {
@@ -82,7 +90,9 @@ impl App {
         }
         self.signature_sync();
         let Some(b) = self.buf() else { return };
-        if let Some(ch) = typed {
+        if let Some(ch) = typed
+            && !asked
+        {
             let trig = b
                 .lsp_client
                 .and_then(|c| self.lsp.clients.get(&c))
