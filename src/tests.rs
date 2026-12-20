@@ -4564,6 +4564,7 @@ fn completion_kinds_have_codicons() {
             sort: String::new(),
             additional: vec![],
             adjust_indent: true,
+            ..Default::default()
         })
         .collect();
     let shown = (0..items.len()).collect();
@@ -4579,6 +4580,22 @@ fn completion_kinds_have_codicons() {
     steps(&mut h, 3);
     assert!(h.state().app.completion.is_some());
     shot(&mut h, "completion_kind_icons");
+    // More than the 10 rows shown: a scrollbar says so, its thumb at the top, and the
+    // rows (their right-aligned text too) stop short of it.
+    let (list, top) = (h.state().comp_rect.unwrap(), h.state().comp_bar.expect("a scrollbar"));
+    assert!(top.top() - list.top() < 6.0, "{top:?} in {list:?}");
+    for (t, r) in painted_rects(&h) {
+        if list.contains_rect(r.shrink(1.0)) {
+            assert!(r.right() <= top.left(), "{t:?} {r:?} runs under the bar {top:?}");
+        }
+    }
+    // The last item selected: the thumb is at the bottom.
+    let n = h.state().app.completion.as_ref().unwrap().shown.len();
+    h.state_mut().app.completion.as_mut().unwrap().sel = Some(n - 1);
+    steps(&mut h, 2);
+    let bottom = h.state().comp_bar.unwrap();
+    assert!(list.bottom() - bottom.bottom() < 6.0, "{bottom:?} in {list:?}");
+    shot(&mut h, "completion_scrollbar_end");
 }
 
 /// PHP and HTML files color the CSS in `<style>` and the JavaScript in `<script>`, a PHP
@@ -5714,6 +5731,7 @@ fn completion_imports_keep_the_cursor_on_the_name() {
             sort: "~Date".into(),
             additional,
             adjust_indent: true,
+            ..Default::default()
         };
         h.state_mut().app.completion = Some(crate::app::Completion {
             buf_id: id,
@@ -5747,6 +5765,10 @@ fn completion_imports_keep_the_cursor_on_the_name() {
     let (text, cur) = accept("use a::X; Dat", Pos::new(0, 13), vec![(Pos::new(0, 7), Pos::new(0, 8), "{X, Date}".into())]);
     assert_eq!(text, "use a::{X, Date}; Date");
     assert_eq!(cur, (0, 22));
+    // Accepting in the middle of a word inserts: what's after the cursor stays.
+    let (text, cur) = accept("DatValue", Pos::new(0, 3), vec![]);
+    assert_eq!(text, "DateValue");
+    assert_eq!(cur, (0, 4));
 }
 
 #[test]
@@ -7619,7 +7641,7 @@ while True:
     if meth == "initialize":
         root = p["rootUri"][len("file://"):]
         send({"jsonrpc": "2.0", "id": mid, "result": {"capabilities": {
-            "textDocumentSync": 1, "renameProvider": True, "completionProvider": {},
+            "textDocumentSync": 1, "renameProvider": True, "completionProvider": {"resolveProvider": True},
             "hoverProvider": True,
             "workspace": {"fileOperations": {"willRename": filters, "didRename": filters}}}}})
     elif meth == "workspace/willRenameFiles":
@@ -7638,7 +7660,19 @@ while True:
         before = line[:p["position"]["character"]]
         word = before[len(before.rstrip("abcdefghijklmnopqrstuvwxyz")):]
         open(os.path.join(root, "completion.log"), "a").write(word + "\n")
-        if word.startswith("ov"):
+        if word.startswith("js"):
+            # Java-like items: the name, where it comes from (labelDetails), a detail
+            # that only repeats them, and one method with a signature and a long detail.
+            pkg = "com.fasterxml.jackson.annotation"
+            items = [{"label": n, "kind": 7, "labelDetails": {"description": pkg},
+                      "detail": pkg + "." + n, "data": n}
+                     for n in ["JsonProperty", "JsonPropertyDescription", "JsonPropertyOrder"]]
+            items.append({"label": "jsonString", "kind": 2,
+                          "labelDetails": {"detail": "(Object value)", "description": "String"},
+                          "detail": "String ObjectMapper.jsonString(Object value) throws JsonProcessingException",
+                          "data": "jsonString"})
+            send({"jsonrpc": "2.0", "id": mid, "result": {"isIncomplete": False, "items": items}})
+        elif word.startswith("ov"):
             # A method stub, like Java's servers send: lines after the first are indented
             # relative to the line it goes into, with a tab per level.
             at = p["position"]
@@ -7655,6 +7689,13 @@ while True:
         else:
             send({"jsonrpc": "2.0", "id": mid, "result": {"isIncomplete": True,
                 "items": [{"label": word + "Zz"}]}})
+    elif meth == "completionItem/resolve":
+        # Documentation only when asked for the one item.
+        it = dict(p)
+        if it.get("data") == "jsonString":
+            it["documentation"] = {"kind": "markdown", "value":
+                "Serializes **any** Java value as a String.\n\n```java\nmapper.jsonString(x)\n```"}
+        send({"jsonrpc": "2.0", "id": mid, "result": it})
     elif meth == "textDocument/hover":
         # Documentation with a Java signature, and long: the popup scrolls.
         doc = "\n\n".join("Paragraph %d of the **documentation**, with `code`." % i for i in range(40))
@@ -8451,6 +8492,132 @@ fn completion_stub_follows_the_line_indentation() {
         "class A {\n    int x;\n    @Override\n    public int over() {\n        return 0;\n    }\n}\n"
     );
     assert_eq!((b.cursor.line, b.cursor.col), (5, 5));
+}
+
+/// Texts painted this frame with where they are.
+fn painted_rects(h: &Harness<'static, Gui>) -> Vec<(String, egui::Rect)> {
+    fn walk(s: &egui::Shape, out: &mut Vec<(String, egui::Rect)>) {
+        match s {
+            egui::Shape::Text(t) => {
+                out.push((t.galley.text().to_string(), t.galley.rect.translate(t.pos.to_vec2())))
+            }
+            egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
+            _ => {}
+        }
+    }
+    let mut out = vec![];
+    for s in &h.output().shapes {
+        walk(&s.shape, &mut out);
+    }
+    out
+}
+
+/// Completion rows: name, signature and where it comes from never overlap, also when
+/// the editor is narrow (they end in "…"); the detail that only repeats them isn't
+/// shown; the selected item's detail and documentation (asked with
+/// completionItem/resolve) are in a panel beside the list.
+#[test]
+#[cfg(unix)]
+fn completion_rows_fit_and_the_selection_has_a_panel() {
+    if file_ops_server(&project("comp_layout_py", &[])).is_none() {
+        eprintln!("skipped: no python3");
+        return;
+    }
+    // A window of this width with the list open on `js` (each in its own project, so
+    // nothing carries over).
+    let open = |name: &str, width: f32| {
+        let d = project(name, &[("a.fake", "\n")]);
+        let server = file_ops_server(&d).unwrap();
+        let mut cfg = test_config(&d);
+        cfg.merge_str(&format!(
+            r#"
+            [[languages]]
+            name = "fakelang"
+            extensions = ["fake"]
+            servers = ["fake_file_ls"]
+            [[servers]]
+            name = "fake_file_ls"
+            command = "{}"
+            "#,
+            server.display()
+        ))
+        .unwrap();
+        let gui = Gui::headless(d.clone(), cfg);
+        let mut h = Harness::builder()
+            .with_size(egui::Vec2::new(width, 720.0))
+            .with_accessibility_check(false)
+            .wgpu()
+            .build_ui_state(|ui, g: &mut Gui| g.frame(ui), gui);
+        steps(&mut h, 2);
+        h.state_mut().app.open_file(&d.join("a.fake"), true);
+        assert!(wait(&mut h, 10, |g| g.app.lsp.clients.values().any(|c| c.ready)));
+        typ(&mut h, "js");
+        assert!(wait(&mut h, 5, |g| g.comp_rows.len() == 4), "{:?}", h.state().comp_rows);
+        steps(&mut h, 2);
+        h
+    };
+    // No two texts on a row of the list overlap.
+    let check_rows = |h: &Harness<'static, Gui>| {
+        let list = h.state().comp_rect.unwrap();
+        let texts: Vec<_> = painted_rects(h)
+            .into_iter()
+            .filter(|(t, r)| list.contains_rect(r.shrink(1.0)) && !t.trim().is_empty())
+            .collect();
+        for (i, (a, ra)) in texts.iter().enumerate() {
+            for (b, rb) in &texts[i + 1..] {
+                let same_row = (ra.center().y - rb.center().y).abs() < 4.0;
+                let apart = ra.right() <= rb.left() + 0.5 || rb.right() <= ra.left() + 0.5;
+                assert!(!same_row || apart, "{a:?} {ra:?} overlaps {b:?} {rb:?}");
+            }
+        }
+        texts.into_iter().map(|(t, _)| t).collect::<Vec<_>>()
+    };
+    // Select the method: its detail, and documentation the server only sends on resolve.
+    let select_method = |h: &mut Harness<'static, Gui>| {
+        for _ in 0..4 {
+            press(h, Modifiers::CTRL, Key::N);
+        }
+        assert!(
+            wait(h, 5, |g| g.comp_doc_rect.is_some()
+                && g.app.completion.as_ref().is_some_and(|c| c.items.iter().any(|i| !i.doc.is_empty()))),
+            "no panel"
+        );
+        steps(h, 3);
+        let text = painted_text(h);
+        assert!(text.contains("Serializes"), "{text}");
+        assert!(text.contains("JsonProcessingException"), "{text}");
+        let (list, panel) = (h.state().comp_rect.unwrap(), h.state().comp_doc_rect.unwrap());
+        assert!(!list.intersects(panel.shrink(1.0)), "{list:?} {panel:?}");
+    };
+
+    let mut h = open("comp_layout_wide", 1200.0);
+    let wide = check_rows(&h);
+    shot(&mut h, "completion_layout_wide");
+    // Wide enough: everything in full, the repeated detail nowhere.
+    assert!(wide.iter().any(|t| t == "JsonPropertyDescription"), "{wide:?}");
+    assert!(wide.iter().any(|t| t == "com.fasterxml.jackson.annotation"), "{wide:?}");
+    assert!(wide.iter().any(|t| t == "(Object value)"), "{wide:?}");
+    assert!(!wide.iter().any(|t| t.contains("annotation.JsonProperty")), "{wide:?}");
+    assert!(h.state().comp_doc_rect.is_none(), "no panel until something is selected");
+    assert!(h.state().comp_bar.is_none(), "all 4 show: no scrollbar");
+    // A detail that only repeats the row, and no documentation: still no panel.
+    press(&mut h, Modifiers::CTRL, Key::N);
+    steps(&mut h, 3);
+    assert!(h.state().comp_doc_rect.is_none());
+    press(&mut h, Modifiers::CTRL, Key::P);
+    select_method(&mut h);
+    shot(&mut h, "completion_layout_panel");
+    drop(h);
+
+    // Narrow: cut with "…" (names keep the most), still no overlap; the panel goes
+    // where there's room.
+    let mut h = open("comp_layout_narrow", 560.0);
+    let narrow = check_rows(&h);
+    assert!(narrow.iter().any(|t| t.contains('…')), "{narrow:?}");
+    assert!(narrow.iter().any(|t| t == "JsonProperty"), "{narrow:?}");
+    select_method(&mut h);
+    check_rows(&h);
+    shot(&mut h, "completion_layout_narrow");
 }
 
 /// Hover: Markdown is drawn as such, a code block is highlighted as its fence's

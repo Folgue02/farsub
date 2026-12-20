@@ -221,6 +221,19 @@ pub struct Gui {
     /// Markdown previews: the renderer's cache, and each previewed file's text by
     /// (buffer id → version, text).
     md_cache: egui_commonmark::CommonMarkCache,
+    /// The selected completion's panel: its Markdown, split and highlighted.
+    comp_doc: Option<(String, Vec<crate::app::HoverPart>)>,
+    /// What the completion rows showed last frame (name, signature) and where the list
+    /// and its panel were.
+    #[cfg(test)]
+    pub(crate) comp_rows: Vec<(String, String)>,
+    #[cfg(test)]
+    pub(crate) comp_rect: Option<Rect>,
+    #[cfg(test)]
+    pub(crate) comp_doc_rect: Option<Rect>,
+    /// The completion list's scrollbar thumb, when it has one.
+    #[cfg(test)]
+    pub(crate) comp_bar: Option<Rect>,
     md_text: HashMap<usize, (i32, std::sync::Arc<markdown::Doc>)>,
     /// Files whose preview reads them from disk (their tab is closed), by modified time.
     md_disk: HashMap<PathBuf, (Option<std::time::SystemTime>, std::sync::Arc<markdown::Doc>)>,
@@ -333,6 +346,15 @@ impl Gui {
             hover_size: None,
             hover_anchor_px: None,
             md_cache: Default::default(),
+            comp_doc: None,
+            #[cfg(test)]
+            comp_rows: vec![],
+            #[cfg(test)]
+            comp_rect: None,
+            #[cfg(test)]
+            comp_doc_rect: None,
+            #[cfg(test)]
+            comp_bar: None,
             md_text: HashMap::new(),
             md_disk: HashMap::new(),
             pdfs: HashMap::new(),

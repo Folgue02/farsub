@@ -4,6 +4,11 @@ use super::*;
 use crate::app::HoverPart;
 
 impl Gui {
+    /// The completion list: per row the kind icon, the name with its signature (dim)
+    /// right after it, and where it comes from (dim) at the right end. As wide as its
+    /// rows (up to the editor); what doesn't fit ends in "…" instead of running into
+    /// the next column. The selected item's detail and documentation go in a panel
+    /// beside the list.
     pub(super) fn draw_completion(
         &mut self,
         ui: &mut egui::Ui,
@@ -20,16 +25,38 @@ impl Gui {
         }
         let (cw, lh, _) = self.metrics(ui);
         let font = self.mono();
+        let small = FontId::proportional(11.5);
         let rows = comp.shown.len().min(10);
-        let label_w = comp
-            .shown
-            .iter()
-            .map(|&i| comp.items[i].label.chars().count())
-            .max()
-            .unwrap_or(10)
-            .min(40) as f32
-            * cw;
-        let w = (label_w + 260.0).min(editor.width() - 20.0);
+        // Measured over the first matches (the list's width doesn't jump while
+        // scrolling through them).
+        let (mut name_cols, mut desc_w) = (8usize, 0.0f32);
+        for &i in comp.shown.iter().take(300) {
+            let it = &comp.items[i];
+            name_cols = name_cols.max(it.label.chars().count() + it.label_detail.chars().count());
+            if !it.description.is_empty() {
+                desc_w = desc_w.max(text_width(ui, &it.description, &small));
+            }
+        }
+        // Icon and right padding, then the name column, a gap, the description column.
+        let max_w = (editor.width() - 20.0).max(160.0);
+        let gap = 24.0;
+        let room = max_w - 52.0 - if comp.shown.len() > rows { 6.0 } else { 0.0 };
+        let mut name_w = name_cols as f32 * cw;
+        if name_w + gap + desc_w > room {
+            // The name comes first: the description gives way down to a short tail
+            // (`…annotation`), and goes when even that doesn't fit.
+            let tail = desc_w.min(90.0);
+            name_w = name_w.min(room - gap - tail).max(cw * 8.0).min(room);
+            desc_w = (room - name_w - gap).min(desc_w);
+            if desc_w < 40.0 {
+                desc_w = 0.0;
+            }
+        }
+        let used = 52.0
+            + name_w
+            + if desc_w > 0.0 { gap + desc_w } else { 0.0 }
+            + if comp.shown.len() > rows { 6.0 } else { 0.0 };
+        let w = used.clamp(200.0_f32.min(max_w), max_w);
         let h = rows as f32 * lh + 8.0;
         let start_cols = self
             .app
@@ -37,7 +64,7 @@ impl Gui {
             .map(|b| b.cursor.col.saturating_sub(comp.start.col))
             .unwrap_or(0) as f32;
         let mut x = at.x - start_cols * cw - 34.0;
-        x = x.clamp(editor.left(), editor.right() - w);
+        x = x.clamp(editor.left(), (editor.right() - w).max(editor.left()));
         let below = at.y + lh + h <= editor.bottom();
         let y = if below { at.y + lh } else { at.y - h };
         let r = Rect::from_min_size(Pos2::new(x, y), Vec2::new(w, h));
@@ -51,7 +78,25 @@ impl Gui {
         p.rect_stroke(r, 4.0, Stroke::new(1.0, c.border), StrokeKind::Inside);
         let first = comp.sel.unwrap_or(0).saturating_sub(rows - 1);
         let clip = p.with_clip_rect(r);
+        // A thin scrollbar, like the command palette's: there are more than show.
+        let more = comp.shown.len() > rows;
+        let bar = more.then(|| {
+            let track = Rect::from_min_max(
+                Pos2::new(r.right() - 5.0, r.top() + 4.0),
+                Pos2::new(r.right() - 2.0, r.bottom() - 4.0),
+            );
+            let max_first = (comp.shown.len() - rows) as f32;
+            let th = (track.height() * rows as f32 / comp.shown.len() as f32).max(16.0);
+            let ty = track.top() + (track.height() - th) * first as f32 / max_first;
+            let thumb = Rect::from_min_size(Pos2::new(track.left(), ty), Vec2::new(track.width(), th));
+            p.rect_filled(thumb, 1.5, mix(c.dim, c.pop, 0.4));
+            thumb
+        });
+        // Rows stop short of it.
+        let row_w = w - 8.0 - if more { 6.0 } else { 0.0 };
+        let name_cols = (name_w / cw).floor().max(1.0) as usize;
         let mut clicked = None;
+        let mut drawn = vec![];
         for (row, (i, &idx)) in comp
             .shown
             .iter()
@@ -63,30 +108,30 @@ impl Gui {
             let it = &comp.items[idx];
             let rr = Rect::from_min_size(
                 Pos2::new(r.left() + 4.0, r.top() + 4.0 + row as f32 * lh),
-                Vec2::new(w - 8.0, lh),
+                Vec2::new(row_w, lh),
             );
             if Some(i) == comp.sel {
                 clip.rect_filled(rr, 3.0, c.pop_sel);
             }
             kind_icon(&clip, Pos2::new(rr.left() + 15.0, rr.center().y), it.kind);
-            clip.text(
-                Pos2::new(rr.left() + 40.0, rr.center().y),
-                Align2::LEFT_CENTER,
-                &it.label,
-                font.clone(),
-                c.fg,
-            );
-            let dclip = p.with_clip_rect(Rect::from_min_max(
-                Pos2::new(rr.left() + 50.0 + label_w, rr.top()),
-                rr.max,
-            ));
-            dclip.text(
-                Pos2::new(rr.right() - 8.0, rr.center().y),
-                Align2::RIGHT_CENTER,
-                &it.detail,
-                FontId::proportional(11.5),
-                c.dim,
-            );
+            let (name, sig) = fit_name(&it.label, &it.label_detail, name_cols);
+            let nx = rr.left() + 36.0;
+            clip.text(Pos2::new(nx, rr.center().y), Align2::LEFT_CENTER, &name, font.clone(), c.fg);
+            if !sig.is_empty() {
+                let sx = nx + name.chars().count() as f32 * cw;
+                clip.text(Pos2::new(sx, rr.center().y), Align2::LEFT_CENTER, &sig, font.clone(), c.dim);
+            }
+            if !it.description.is_empty() && desc_w > 0.0 {
+                let d = elide_start(ui, &it.description, &small, desc_w);
+                clip.text(
+                    Pos2::new(rr.right() - 8.0, rr.center().y),
+                    Align2::RIGHT_CENTER,
+                    &d,
+                    small.clone(),
+                    c.dim,
+                );
+            }
+            drawn.push((name, sig));
             if ui
                 .interact(rr, Id::unique(("comp", row)), Sense::click())
                 .clicked()
@@ -94,11 +139,107 @@ impl Gui {
                 clicked = Some(i);
             }
         }
+        #[cfg(test)]
+        {
+            self.comp_rows = drawn;
+            self.comp_rect = Some(r);
+            self.comp_bar = bar;
+        }
+        #[cfg(not(test))]
+        let _ = (drawn, bar);
         if let Some(i) = clicked {
             if let Some(comp) = &mut self.app.completion {
                 comp.sel = Some(i);
             }
             self.app.on_key(Key::new(crate::keys::KeyCode::Enter));
+            return;
+        }
+        self.draw_completion_doc(ui, editor, r, below, c);
+    }
+
+    /// Beside the list: the selected item's detail (highlighted as code) and its
+    /// documentation, asked from the server when the list left them out. On the side
+    /// with room, else under (or over) the list.
+    fn draw_completion_doc(&mut self, ui: &egui::Ui, editor: Rect, list: Rect, below: bool, c: &Palette) {
+        self.app.comp_resolve_selected();
+        #[cfg(test)]
+        {
+            self.comp_doc_rect = None;
+        }
+        let Some(md) = self.app.comp_doc_markdown() else {
+            return;
+        };
+        if self.comp_doc.as_ref().is_none_or(|(k, _)| *k != md) {
+            let parts = self.app.doc_parts(&md);
+            self.comp_doc = Some((md, parts));
+        }
+        let Some((md, parts)) = self.comp_doc.clone() else { return };
+        let right = editor.right() - list.right() - 8.0;
+        let left = list.left() - editor.left() - 8.0;
+        let (pw, pos, pivot) = if right >= 220.0 || (right >= left && right >= 160.0) {
+            let pw = right.min(440.0);
+            if below {
+                (pw, list.right_top() + Vec2::new(4.0, 0.0), egui::Align2::LEFT_TOP)
+            } else {
+                (pw, list.right_bottom() + Vec2::new(4.0, 0.0), egui::Align2::LEFT_BOTTOM)
+            }
+        } else if left >= 160.0 {
+            let pw = left.min(440.0);
+            if below {
+                (pw, list.left_top() - Vec2::new(4.0, 0.0), egui::Align2::RIGHT_TOP)
+            } else {
+                (pw, list.left_bottom() - Vec2::new(4.0, 0.0), egui::Align2::RIGHT_BOTTOM)
+            }
+        } else {
+            // No room beside it: under the list when it opened downwards, else over it.
+            let pw = list.width().max(220.0).min(editor.width() - 8.0);
+            if below {
+                (pw, list.left_bottom() + Vec2::new(0.0, 4.0), egui::Align2::LEFT_TOP)
+            } else {
+                (pw, list.left_top() - Vec2::new(0.0, 4.0), egui::Align2::LEFT_BOTTOM)
+            }
+        };
+        let max_h = if below {
+            editor.bottom() - pos.y - 4.0
+        } else {
+            pos.y - editor.top() - 4.0
+        }
+        .clamp(60.0, 320.0_f32.max(list.height()));
+        let inner_w = pw - 20.0;
+        let code_bg = mix(c.pop, c.fg, 0.05);
+        // egui keeps an area's last size as the room for its contents: new contents
+        // (the documentation arriving) get a new area, sized afresh.
+        let resp = egui::Area::new(Id::unique(("completion-doc", &md, pw.to_bits())))
+            .order(egui::Order::Foreground)
+            .fixed_pos(pos)
+            .pivot(pivot)
+            .constrain(false)
+            .show(ui.ctx(), |ui| {
+                egui::Frame::new()
+                    .fill(c.pop)
+                    .stroke(Stroke::new(1.0, c.border))
+                    .corner_radius(4.0)
+                    .inner_margin(egui::Margin::symmetric(10, 8))
+                    .show(ui, |ui| {
+                        ui.set_width(inner_w);
+                        hover_style(ui, c);
+                        egui::ScrollArea::vertical()
+                            .max_height(max_h - 16.0)
+                            .auto_shrink([false, true])
+                            .show(ui, |ui| {
+                                ui.set_width(inner_w);
+                                parts_ui(ui, &mut self.md_cache, &parts, c, inner_w, code_bg);
+                            });
+                    });
+            })
+            .response;
+        let r = resp.rect;
+        ui.ctx().data_mut(|d| {
+            d.get_temp_mut_or_default::<Vec<Rect>>(Id::unique(POPUPS_NEXT)).push(r)
+        });
+        #[cfg(test)]
+        {
+            self.comp_doc_rect = Some(r);
         }
     }
 
@@ -161,24 +302,7 @@ impl Gui {
                                 if !hv.diagnostics.is_empty() && !hv.parts.is_empty() {
                                     ui.separator();
                                 }
-                                for (i, part) in hv.parts.iter().enumerate() {
-                                    ui.push_id(i, |ui| match part {
-                                        HoverPart::Text(md) => {
-                                            egui_commonmark::CommonMarkViewer::new()
-                                                .show(ui, &mut self.md_cache, md);
-                                        }
-                                        HoverPart::Code(lines, spans) => {
-                                            let job = code_job(lines, spans, c.fg, max_w);
-                                            egui::Frame::new()
-                                                .fill(code_bg)
-                                                .corner_radius(3.0)
-                                                .inner_margin(egui::Margin::symmetric(6, 4))
-                                                .show(ui, |ui| {
-                                                    ui.add(egui::Label::new(job).selectable(true));
-                                                });
-                                        }
-                                    });
-                                }
+                                parts_ui(ui, &mut self.md_cache, &hv.parts, c, max_w, code_bg);
                             });
                     });
             })
@@ -340,4 +464,81 @@ impl Gui {
     pub(crate) fn hover_rect_for_test(&self) -> Option<Rect> {
         self.hover_rect
     }
+}
+
+/// Hover-style text: Markdown prose and highlighted code blocks.
+fn parts_ui(
+    ui: &mut egui::Ui,
+    cache: &mut egui_commonmark::CommonMarkCache,
+    parts: &[HoverPart],
+    c: &Palette,
+    max_w: f32,
+    code_bg: Color32,
+) {
+    for (i, part) in parts.iter().enumerate() {
+        ui.push_id(i, |ui| match part {
+            HoverPart::Text(md) => {
+                egui_commonmark::CommonMarkViewer::new().show(ui, cache, md);
+            }
+            HoverPart::Code(lines, spans) => {
+                let job = code_job(lines, spans, c.fg, max_w);
+                egui::Frame::new()
+                    .fill(code_bg)
+                    .corner_radius(3.0)
+                    .inner_margin(egui::Margin::symmetric(6, 4))
+                    .show(ui, |ui| {
+                        ui.add(egui::Label::new(job).selectable(true));
+                    });
+            }
+        });
+    }
+}
+
+fn text_width(ui: &egui::Ui, s: &str, font: &FontId) -> f32 {
+    ui.ctx()
+        .fonts_mut(|f| f.layout_no_wrap(s.to_string(), font.clone(), Color32::WHITE).size().x)
+}
+
+/// A completion's name and signature in `cols` monospace columns: the signature is cut
+/// first, then the name, each ending in "…".
+fn fit_name(name: &str, sig: &str, cols: usize) -> (String, String) {
+    let n = name.chars().count();
+    if n >= cols {
+        return (elide_end(name, cols), String::new());
+    }
+    (name.to_string(), elide_end(sig, cols - n))
+}
+
+/// `s` in at most `cols` characters, ending in "…" when cut.
+fn elide_end(s: &str, cols: usize) -> String {
+    if s.chars().count() <= cols {
+        return s.to_string();
+    }
+    if cols == 0 {
+        return String::new();
+    }
+    let mut t: String = s.chars().take(cols - 1).collect();
+    t.push('…');
+    t
+}
+
+/// `s` in at most `w` pixels, starting with "…" when cut: the end (the class or
+/// module's own name) is what stays.
+fn elide_start(ui: &egui::Ui, s: &str, font: &FontId, w: f32) -> String {
+    if text_width(ui, s, font) <= w {
+        return s.to_string();
+    }
+    let chars: Vec<char> = s.chars().collect();
+    let (mut lo, mut hi) = (0, chars.len());
+    // The most trailing characters that fit after "…".
+    while lo < hi {
+        let mid = (lo + hi).div_ceil(2);
+        let t: String = std::iter::once('…').chain(chars[chars.len() - mid..].iter().copied()).collect();
+        if text_width(ui, &t, font) <= w {
+            lo = mid;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    std::iter::once('…').chain(chars[chars.len() - lo..].iter().copied()).collect()
 }

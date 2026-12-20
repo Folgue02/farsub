@@ -2,6 +2,41 @@
 
 Newest first. One entry per session; the commits hold the details.
 
+## 2026-12-20: completion list layout, selected item panel, accepting inserts
+
+Branch: `feature/completion-layout` (from `develop`), on the owner's Linux machine.
+
+- Owner (screenshot of Jackson annotations): names ran into the right-aligned detail.
+  The name column was capped at 40 characters and nothing was clipped; jdtls labels were
+  `JsonProperty - com.fasterxml.jackson.annotation` with a detail repeating it.
+- FarSub now declares `labelDetailsSupport` (jdtls then sends the bare name with
+  `labelDetails`) and `resolveSupport`. Rows: name, `labelDetails.detail` dim after it,
+  `labelDetails.description` dim at the right end. The list is measured to its rows
+  (first 300), up to the editor; the name keeps the most room, the description is cut
+  from the left and dropped below 40 px; everything ends in "…" (`fit_name`,
+  `elide_start` in gui/popups.rs).
+- The selected item gets a panel beside the list (or under/over it): its detail as code
+  and its documentation, resolved once per item (`App::comp_resolve_selected`,
+  `Pending::CompletionResolve`). A detail that only repeats the row is left out
+  (`comp_doc_markdown`). The hover popup and the panel share `parts_ui`.
+- egui gotcha: an `Area` keeps its last size as the room for its contents, so a panel
+  first drawn before the documentation arrived never grew. The panel's area id now
+  includes its text.
+- Owner: a scrollbar so it's clear there are more matches than shown. Display only,
+  drawn like the command palette's when there are more than 10; rows stop 6 px short of
+  it. Checked in `completion_kinds_have_codicons` (thumb at top, then at the bottom with
+  the last item selected; no text under it).
+- Owner, mid-change: accepting swallowed the rest of the word after the cursor. It now
+  inserts (`getName` at `get|Value` gives `getNameValue`).
+- Tests: `completion_rows_fit_and_the_selection_has_a_panel` (fake server; checks that
+  painted texts on a row never overlap, at 1200 and 560 px, and the resolved docs), plus
+  a case in `completion_imports_keep_the_cursor_on_the_name`. Checked with real jdtls
+  headless: `StringBu` lists names with packages apart, `sb.app` shows `append(double d)`
+  and the panel has the signature highlighted as Java. JDK classes have no Javadoc
+  without sources.
+- In kittest, `Harness::set_size` after the first frames didn't change the layout
+  until a render; the test builds a second harness at the narrow width instead.
+
 ## 2026-12-20: the sidebar lists dot files
 
 Branch: `feature/show-dotfiles` (from `develop`), on the owner's Linux machine.

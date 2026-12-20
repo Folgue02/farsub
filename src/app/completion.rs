@@ -58,6 +58,68 @@ impl App {
         // Nothing matches: the list hides but stays, so deleting the typo shows it again.
     }
 
+    /// The selected item: ask the server for what it leaves out of the list (detail,
+    /// documentation), once.
+    pub(crate) fn comp_resolve_selected(&mut self) {
+        let Some(c) = &mut self.completion else { return };
+        let Some(idx) = c.sel.and_then(|s| c.shown.get(s)).copied() else {
+            return;
+        };
+        let buf = c.buf_id;
+        let it = &mut c.items[idx];
+        if it.resolved {
+            return;
+        }
+        it.resolved = true;
+        let (Some(raw), label) = (it.raw.clone(), it.label.clone()) else {
+            return;
+        };
+        let Some(cid) = self.buffers.iter().find(|b| b.id == buf).and_then(|b| b.lsp_client)
+        else {
+            return;
+        };
+        if let Some(cl) = self.lsp.clients.get_mut(&cid)
+            && cl
+                .caps
+                .pointer("/completionProvider/resolveProvider")
+                .and_then(Value::as_bool)
+                == Some(true)
+        {
+            cl.request(
+                "completionItem/resolve",
+                raw,
+                Pending::CompletionResolve { buf, idx, label },
+            );
+        }
+    }
+
+    /// What the panel beside the list shows for the selected item, as Markdown: its
+    /// detail as code (unless it only repeats the row, like `java.lang.String` for
+    /// `String` from `java.lang`), then its documentation. None when there's nothing.
+    pub(crate) fn comp_doc_markdown(&self) -> Option<String> {
+        let c = self.completion.as_ref()?;
+        let it = c.items.get(*c.shown.get(c.sel?)?)?;
+        let d = it.detail.trim();
+        let repeats = d.is_empty()
+            || d == it.label
+            || d == format!("{}{}", it.label, it.label_detail)
+            || d == format!("{}.{}", it.description, it.label)
+            || d == it.description;
+        let mut md = String::new();
+        if !repeats {
+            md.push_str(&format!("```\n{d}\n```\n"));
+        }
+        if !it.doc.trim().is_empty() {
+            md.push_str(&it.doc);
+        }
+        (!md.is_empty()).then_some(md)
+    }
+
+    /// Markdown split into prose and highlighted code, like the hover popup.
+    pub(crate) fn doc_parts(&self, md: &str) -> Vec<HoverPart> {
+        self.hover_parts(md)
+    }
+
     /// The completion list is on screen (open, with something matching).
     pub(super) fn comp_visible(&self) -> bool {
         self.completion
@@ -92,13 +154,9 @@ impl App {
             .edit_start
             .filter(|s| s.line == b.cursor.line && s.col <= b.cursor.col)
             .unwrap_or(c.start);
+        // Insert, don't replace: what's after the cursor stays (accepting `getName`
+        // at `get|Value` gives `getNameValue`).
         let end = b.cursor;
-        // Also swallow the rest of the identifier to the right of the cursor.
-        let end = b
-            .word_bounds(end)
-            .map(|(_, e)| e)
-            .filter(|e| *e > end)
-            .unwrap_or(end);
         // Where `start` ends up once the additional edits (imports) before it are made;
         // ones after it don't move it.
         let mut line = start.line as isize;

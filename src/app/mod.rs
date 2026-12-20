@@ -383,10 +383,19 @@ pub struct Diag {
     pub raw: Value,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct CompItem {
     pub label: String,
+    /// Shown right after the name, dim: a signature like `(String s)`
+    /// (`labelDetails.detail`).
+    pub label_detail: String,
+    /// Shown at the row's right end, dim: where it comes from, like `java.lang`
+    /// (`labelDetails.description`).
+    pub description: String,
+    /// The full detail (a type, a qualified name): only in the selected item's panel.
     pub detail: String,
+    /// Documentation (Markdown), in the selected item's panel.
+    pub doc: String,
     pub kind: &'static str,
     pub insert: String,
     pub edit_start: Option<Pos>,
@@ -396,6 +405,11 @@ pub struct CompItem {
     /// Lines after the first take the indentation of the line it goes into
     /// (`insertTextMode` adjustIndentation, the default); false for asIs.
     pub adjust_indent: bool,
+    /// The server's item, for `completionItem/resolve` (detail and documentation are
+    /// often only sent then).
+    pub raw: Option<Value>,
+    /// Already asked to resolve.
+    pub resolved: bool,
 }
 
 pub struct Completion {
