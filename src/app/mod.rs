@@ -405,14 +405,43 @@ pub struct Completion {
     /// The server sent only part of the matches (`isIncomplete`): typing asks again
     /// instead of only filtering these.
     pub incomplete: bool,
+    /// Where the cursor was when these items were asked for: deleting back before it
+    /// asks again (they were for a longer word).
+    pub asked: Pos,
 }
 
+#[derive(Clone)]
 pub struct Hover {
-    pub lines: Vec<String>,
+    /// The server's text: Markdown, and code blocks highlighted.
+    pub parts: Vec<HoverPart>,
     /// Diagnostics at the hovered position: (severity, message).
     pub diagnostics: Vec<(u8, String)>,
     /// Buffer position the popup points at (mouse hover); `None` = at the cursor.
     pub anchor: Option<Pos>,
+}
+
+impl Hover {
+    /// The text as plain lines (tests).
+    #[cfg(test)]
+    pub fn lines(&self) -> Vec<String> {
+        let mut out = vec![];
+        for p in &self.parts {
+            match p {
+                HoverPart::Text(t) => out.extend(t.lines().map(String::from)),
+                HoverPart::Code(l, _) => out.extend(l.iter().cloned()),
+            }
+        }
+        out
+    }
+}
+
+/// A piece of hover text.
+#[derive(Clone, Debug)]
+pub enum HoverPart {
+    /// Markdown (prose, lists, inline code, links).
+    Text(String),
+    /// A code block, highlighted like the editor: its lines and each line's spans.
+    Code(Vec<String>, Vec<Vec<crate::highlight::Span>>),
 }
 
 /// The signature help popup: the call the caret is in and the signature being called.

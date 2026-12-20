@@ -214,6 +214,8 @@ pub struct Gui {
     pub status_hits: Vec<(crate::commands::Command, Rect)>,
     /// Screen rect of the hover popup last frame (the pointer may move onto it).
     hover_rect: Option<Rect>,
+    /// The hover popup's size last frame (it's placed above or below by it).
+    hover_size: Option<((Option<crate::editor::Pos>, usize, usize), Vec2)>,
     /// Screen position of a mouse-hover popup's anchor (None = at the cursor).
     hover_anchor_px: Option<Pos2>,
     /// Markdown previews: the renderer's cache, and each previewed file's text by
@@ -328,6 +330,7 @@ impl Gui {
             pal_wheel: 0.0,
             status_hits: vec![],
             hover_rect: None,
+            hover_size: None,
             hover_anchor_px: None,
             md_cache: Default::default(),
             md_text: HashMap::new(),
@@ -708,8 +711,11 @@ impl Gui {
             self.draw_completion(ui, &over, editor, p + Vec2::new(0.0, below), &c);
         }
         self.hover_rect = None;
+        if self.app.hover.is_none() {
+            self.hover_size = None;
+        }
         if let Some(p) = self.hover_anchor_px.or(cursor_px) {
-            self.draw_hover(&over, editor, p, &c);
+            self.draw_hover(ui, editor, p, &c);
         }
         if self.app.context_menu.is_some() {
             self.draw_context_menu(ui, &over, full, &c);

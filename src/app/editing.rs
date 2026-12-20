@@ -13,14 +13,18 @@ impl App {
         // otherwise keys do their normal thing and the list closes.
         if let Some(c) = &self.completion {
             let selected = c.sel.is_some();
+            let visible = !c.shown.is_empty();
             match k.code {
                 KeyCode::Enter | KeyCode::Tab if !k.ctrl && !k.shift && selected => {
                     return self.comp_accept();
                 }
-                KeyCode::Esc => {
+                // Esc closes a list on screen (and does nothing else); a hidden one
+                // closes along with Esc's usual work.
+                KeyCode::Esc if visible => {
                     self.completion = None;
                     return;
                 }
+                KeyCode::Esc => self.completion = None,
                 KeyCode::Up
                 | KeyCode::Down
                 | KeyCode::PageUp
@@ -75,9 +79,10 @@ impl App {
             } else if typed.is_some_and(|ch| !is_word(ch)) {
                 self.completion = None;
             } else {
-                // The server only sent some of the matches: ask again for the new text
-                // (even if none of these match it any more).
-                let again = comp.incomplete;
+                // Ask the server again when it sent only some of the matches, or when
+                // the word got shorter than it was asked for (these items were only
+                // for the longer word); meanwhile the list is filtered.
+                let again = comp.incomplete || c.col < comp.asked.col;
                 self.comp_refilter();
                 if again {
                     self.request_completion();
@@ -100,12 +105,9 @@ impl App {
                 .unwrap_or_default();
             if trig.iter().any(|t| t.ends_with(ch)) && self.completion.is_none() {
                 self.request_completion();
-            } else if self.completion.is_none() && is_word(ch) {
-                // Auto-trigger after a few identifier characters.
-                let ws = b.word_start(b.cursor);
-                if b.cursor.col - ws.col == 3 && b.lsp_client.is_some() {
-                    self.request_completion();
-                }
+            } else if self.completion.is_none() && is_word(ch) && b.lsp_client.is_some() {
+                // Suggestions open as a word is typed, from its first letter.
+                self.request_completion();
             }
         }
     }

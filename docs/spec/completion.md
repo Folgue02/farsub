@@ -1,7 +1,7 @@
 # Completion (LSP)
 
-- Opens automatically after 3 identifier characters or a server trigger character, or with
-  Ctrl+Space.
+- Opens automatically as a word is typed, from its first letter (decided 2026-12-20; it
+  used to wait for 3), after a server trigger character, or with Ctrl+Space.
 - **Nothing is selected when the list opens.** Ctrl+N / Ctrl+P select the next/previous
   item. On Windows/Linux these keys only navigate while the list is open (otherwise they are
   Cmd+N / Cmd+P = New File / Goto Anything). Mouse click selects and accepts.
@@ -9,6 +9,12 @@
   (newline / indent) and close the list. Esc closes it. Arrow keys and Page Up/Down move
   the editor cursor and close the list. Typing more characters refilters the list and
   clears the selection again.
+- **Typos and Backspace** (decided 2026-12-20): when nothing matches what was typed, the
+  list hides but isn't dropped; deleting the typo shows it again. Deleting back to a
+  shorter word than the list was asked for (e.g. Ctrl+Space at `sa`, then Backspace)
+  asks the server again, since its list was only for the longer word; meanwhile what it
+  sent is filtered. While the list is hidden, Esc and Ctrl+N / Ctrl+P do their usual
+  work. Moving off the word, or typing a character that isn't part of a word, closes it.
 - **Partial lists** (fixed 2026-12-20): a server may send only some of the matches and
   say so (`isIncomplete`; jdtls stops at 50, so after `@` it lists 50 of the hundreds of
   annotations in a Spring project). While a list is partial, each typed or deleted

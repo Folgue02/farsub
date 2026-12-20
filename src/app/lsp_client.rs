@@ -530,7 +530,12 @@ impl App {
                     return;
                 }
                 let b = &self.buffers[bi];
-                if b.cursor.line != pos.line {
+                // The cursor left the word it was asked for (a space, `)`, another
+                // line…): too late.
+                if b.cursor.line != pos.line
+                    || b.cursor < pos.min(b.word_start(pos))
+                    || b.word_start(b.cursor) != b.word_start(pos)
+                {
                     return;
                 }
                 let Ok(resp) = serde_json::from_value::<lt::CompletionResponse>(result) else {
@@ -598,11 +603,9 @@ impl App {
                         }
                     })
                     .collect();
-                if items.is_empty() {
-                    // Asked again while typing: nothing matches any more.
-                    if self.completion.as_ref().is_some_and(|c| c.buf_id == buf) {
-                        self.completion = None;
-                    }
+                // Nothing for this word: an open list stays (hidden) so deleting asks
+                // again; nothing opens otherwise.
+                if items.is_empty() && !self.completion.as_ref().is_some_and(|c| c.buf_id == buf) {
                     return;
                 }
                 let start = b.word_start(b.cursor);
@@ -613,6 +616,7 @@ impl App {
                     shown: vec![],
                     sel: None,
                     incomplete,
+                    asked: pos,
                 });
                 self.comp_refilter();
             }
@@ -639,7 +643,7 @@ impl App {
                     if mouse {
                         if !diags.is_empty() {
                             self.hover = Some(Hover {
-                                lines: vec![],
+                                parts: vec![],
                                 diagnostics: diags,
                                 anchor: Some(pos),
                             });
@@ -648,26 +652,31 @@ impl App {
                     }
                     return self.msg("No hover info");
                 };
+                // Code given with its language is a code block of that language.
                 let ms = |m: lt::MarkedString| match m {
                     lt::MarkedString::String(s) => s,
-                    lt::MarkedString::LanguageString(l) => l.value,
+                    lt::MarkedString::LanguageString(l) => {
+                        format!("```{}\n{}\n```", l.language, l.value)
+                    }
                 };
                 let text = match h.contents {
                     lt::HoverContents::Scalar(m) => ms(m),
+                    // (A blank line before the rule: under a line of text it would make
+                    // that line a heading.)
                     lt::HoverContents::Array(a) => {
-                        a.into_iter().map(ms).collect::<Vec<_>>().join("\n---\n")
+                        a.into_iter().map(ms).collect::<Vec<_>>().join("\n\n---\n\n")
                     }
                     lt::HoverContents::Markup(m) => m.value,
                 };
-                let lines = markdown_to_lines(&text);
-                if lines.is_empty() && diags.is_empty() {
+                let parts = self.hover_parts(&text);
+                if parts.is_empty() && diags.is_empty() {
                     if !mouse {
                         self.msg("No hover info");
                     }
                     return;
                 }
                 self.hover = Some(Hover {
-                    lines,
+                    parts,
                     diagnostics: diags,
                     anchor: mouse.then_some(pos),
                 });

@@ -89,12 +89,85 @@ impl App {
             let diags = self.diagnostics_at(pos);
             if !diags.is_empty() {
                 self.hover = Some(Hover {
-                    lines: vec![],
+                    parts: vec![],
                     diagnostics: diags,
                     anchor: Some(pos),
                 });
             }
         }
         None
+    }
+
+    /// Hover text (Markdown) split into prose and code blocks; each block is highlighted
+    /// as the language its fence names (```` ```java ````), else as the file's language.
+    pub(super) fn hover_parts(&self, md: &str) -> Vec<HoverPart> {
+        let mut parts = vec![];
+        let mut text = String::new();
+        let mut code: Option<(String, Vec<String>)> = None;
+        for line in md.lines() {
+            let t = line.trim_start();
+            let fence = t.starts_with("```") || t.starts_with("~~~");
+            match code.take() {
+                Some((lang, lines)) if fence => parts.push(self.hover_code(&lang, lines)),
+                Some((lang, mut lines)) => {
+                    lines.push(line.to_string());
+                    code = Some((lang, lines));
+                }
+                None if fence => {
+                    if !text.trim().is_empty() {
+                        parts.push(HoverPart::Text(std::mem::take(&mut text)));
+                    }
+                    text.clear();
+                    code = Some((t[3..].trim().to_string(), vec![]));
+                }
+                None => {
+                    text.push_str(line);
+                    text.push('\n');
+                }
+            }
+        }
+        if let Some((lang, lines)) = code {
+            parts.push(self.hover_code(&lang, lines));
+        }
+        if !text.trim().is_empty() {
+            parts.push(HoverPart::Text(text));
+        }
+        parts
+    }
+
+    fn hover_code(&self, lang: &str, mut lines: Vec<String>) -> HoverPart {
+        while lines.last().is_some_and(|l| l.trim().is_empty()) {
+            lines.pop();
+        }
+        let name = lang
+            .split(|c: char| c.is_whitespace() || c == ',')
+            .next()
+            .unwrap_or("");
+        let config = (!name.is_empty())
+            .then(|| {
+                self.config.languages.iter().rev().find(|l| {
+                    l.name.eq_ignore_ascii_case(name)
+                        || l.language_id.as_deref() == Some(name)
+                        || l.extensions.iter().any(|e| e.eq_ignore_ascii_case(name))
+                })
+            })
+            .flatten()
+            .or_else(|| {
+                let own = self.buf()?.lang.as_deref()?;
+                self.config.languages.iter().rev().find(|l| l.name == own)
+            });
+        let mut spans = vec![vec![]; lines.len()];
+        if let Some(l) = config {
+            let mut hl = crate::highlight::HlCache::new(String::new());
+            hl.reset(l.name.clone(), self.grammar_of(l));
+            let deadline = Instant::now() + std::time::Duration::from_millis(100);
+            while !hl.ensure(&self.syn, &lines, 0, lines.len(), deadline)
+                && Instant::now() < deadline
+            {}
+            for (i, s) in spans.iter_mut().enumerate() {
+                *s = hl.line(i).cloned().unwrap_or_default();
+            }
+        }
+        HoverPart::Code(lines, spans)
     }
 }

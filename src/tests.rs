@@ -548,7 +548,7 @@ fn lsp_through_the_gui() {
             .hover
             .as_ref()
             .is_some_and(
-                |hv| hv.anchor.is_some() && hv.lines.iter().any(|l| l.contains("add"))
+                |hv| hv.anchor.is_some() && hv.lines().iter().any(|l| l.contains("add"))
             )),
         "mouse hover"
     );
@@ -566,7 +566,7 @@ fn lsp_through_the_gui() {
             .app
             .hover
             .as_ref()
-            .map(|hv| (&hv.diagnostics, &hv.lines))
+            .map(|hv| (&hv.diagnostics, hv.lines()))
     );
     shot(&mut h, "mouse_hover_diagnostic");
     // Moving away hides it.
@@ -612,9 +612,9 @@ fn lakescript_lsp_through_the_gui() {
     h.state_mut().app.buf_mut().unwrap().goto(crate::editor::Pos::new(1, 27));
     press(&mut h, CMD, Key::I);
     assert!(
-        wait(&mut h, 10, |g| g.app.hover.as_ref().is_some_and(|hv| hv.lines.iter().any(|l| l.contains("greet")))),
+        wait(&mut h, 10, |g| g.app.hover.as_ref().is_some_and(|hv| hv.lines().iter().any(|l| l.contains("greet")))),
         "hover: {:?}",
-        h.state().app.hover.as_ref().map(|hv| &hv.lines)
+        h.state().app.hover.as_ref().map(|hv| hv.lines())
     );
     h.state_mut().app.hover = None;
 
@@ -4524,6 +4524,7 @@ fn completion_kinds_have_codicons() {
         shown,
         sel: Some(0),
         incomplete: false,
+        asked: crate::editor::Pos::new(0, 0),
     });
     steps(&mut h, 3);
     assert!(h.state().app.completion.is_some());
@@ -4709,11 +4710,11 @@ fn taplo_checks_settings_against_the_schema() {
     h.state_mut().app.run(crate::commands::Command::Hover);
     assert!(
         wait(&mut h, 10, |g| g.app.hover.as_ref().is_some_and(|hv| hv
-            .lines
+            .lines()
             .iter()
             .any(|l| l.contains("Columns per indentation level")))),
         "{:?}",
-        h.state().app.hover.as_ref().map(|h| &h.lines)
+        h.state().app.hover.as_ref().map(|h| h.lines())
     );
     shot(&mut h, "taplo_settings_hover");
     // A project file isn't `*.toml`, but FarSub's Taplo config includes it: it's checked
@@ -5670,6 +5671,7 @@ fn completion_imports_keep_the_cursor_on_the_name() {
             shown: vec![0],
             sel: Some(0),
             incomplete: false,
+            asked: at,
         });
         press(&mut h, Modifiers::NONE, Key::Enter);
         let b = h.state().app.buf().unwrap();
@@ -7567,6 +7569,7 @@ while True:
         root = p["rootUri"][len("file://"):]
         send({"jsonrpc": "2.0", "id": mid, "result": {"capabilities": {
             "textDocumentSync": 1, "renameProvider": True, "completionProvider": {},
+            "hoverProvider": True,
             "workspace": {"fileOperations": {"willRename": filters, "didRename": filters}}}}})
     elif meth == "workspace/willRenameFiles":
         new = os.path.basename(p["files"][0]["newUri"]).split(".")[0]
@@ -7583,8 +7586,20 @@ while True:
         line = docs.get(p["textDocument"]["uri"], "").split("\n")[p["position"]["line"]]
         before = line[:p["position"]["character"]]
         word = before[len(before.rstrip("abcdefghijklmnopqrstuvwxyz")):]
-        send({"jsonrpc": "2.0", "id": mid, "result": {"isIncomplete": True,
-            "items": [{"label": word + "Zz"}]}})
+        open(os.path.join(root, "completion.log"), "a").write(word + "\n")
+        if word.startswith("s"):
+            # The whole list (complete): fixed names that start with the word.
+            names = ["sessionCreation", "sessionId", "sessionTimeout", "save"]
+            send({"jsonrpc": "2.0", "id": mid, "result": {"isIncomplete": False,
+                "items": [{"label": n} for n in names if n.startswith(word)]}})
+        else:
+            send({"jsonrpc": "2.0", "id": mid, "result": {"isIncomplete": True,
+                "items": [{"label": word + "Zz"}]}})
+    elif meth == "textDocument/hover":
+        # Documentation with a Java signature, and long: the popup scrolls.
+        doc = "\n\n".join("Paragraph %d of the **documentation**, with `code`." % i for i in range(40))
+        send({"jsonrpc": "2.0", "id": mid, "result": {"contents": {"kind": "markdown",
+            "value": "```java\npublic static String greet(String name)\n```\n" + doc}}})
     elif meth == "workspace/didRenameFiles":
         open(os.path.join(root, "did-rename.log"), "a").write(json.dumps(p) + "\n")
     elif meth == "textDocument/rename":
@@ -7965,7 +7980,7 @@ fn java_checklist_with_jdtls() {
     at(&mut h, &ctl, "setId", 1);
     h.state_mut().app.run(C::Hover);
     let ok = wait(&mut h, 15, |g| g.app.hover.is_some());
-    let txt = h.state().app.hover.as_ref().map(|x| x.lines.join(" ")).unwrap_or_default();
+    let txt = h.state().app.hover.as_ref().map(|x| x.lines().join(" ")).unwrap_or_default();
     results.push(("hover on a Lombok setter", ok && txt.contains("setId"), txt.chars().take(100).collect()));
     h.state_mut().app.hover = None;
 
@@ -8245,4 +8260,164 @@ fn incomplete_completion_lists_are_asked_for_again() {
         "{:?}",
         first(h.state())
     );
+}
+
+
+/// Completion while typing: suggestions open from the first letter; a typo hides the
+/// list without dropping it (Backspace shows it again, without asking the server when
+/// its list was complete); deleting back past where the list was asked for asks again.
+#[test]
+#[cfg(unix)]
+fn completion_survives_typos_and_backspace() {
+    let d = project("comp_typo", &[("a.fake", "\n")]);
+    let Some(server) = file_ops_server(&d) else {
+        eprintln!("skipped: no python3");
+        return;
+    };
+    let mut cfg = test_config(&d);
+    cfg.merge_str(&format!(
+        r#"
+        [[languages]]
+        name = "fakelang"
+        extensions = ["fake"]
+        servers = ["fake_file_ls"]
+        [[servers]]
+        name = "fake_file_ls"
+        command = "{}"
+        "#,
+        server.display()
+    ))
+    .unwrap();
+    let gui = Gui::headless(d.clone(), cfg);
+    let mut h = Harness::builder()
+        .with_size(egui::Vec2::new(1200.0, 720.0))
+        .with_accessibility_check(false)
+        .wgpu()
+        .build_ui_state(|ui, g: &mut Gui| g.frame(ui), gui);
+    steps(&mut h, 2);
+    h.state_mut().app.open_file(&d.join("a.fake"), true);
+    assert!(wait(&mut h, 10, |g| g.app.lsp.clients.values().any(|c| c.ready)));
+    let shown = |g: &Gui| -> Vec<String> {
+        g.app
+            .completion
+            .as_ref()
+            .map(|c| c.shown.iter().map(|&i| c.items[i].label.clone()).collect())
+            .unwrap_or_default()
+    };
+    let asked = |d: &Path| -> Vec<String> {
+        std::fs::read_to_string(d.join("completion.log"))
+            .unwrap_or_default()
+            .lines()
+            .map(String::from)
+            .collect()
+    };
+    // The first letter opens the list.
+    typ(&mut h, "s");
+    assert!(wait(&mut h, 5, |g| shown(g).len() == 4), "{:?}", shown(h.state()));
+    // A complete list: typing on only filters it.
+    typ(&mut h, "essionCreat");
+    assert!(wait(&mut h, 5, |g| shown(g) == ["sessionCreation"]));
+    steps(&mut h, 5);
+    assert_eq!(asked(&d), ["s"], "asked once");
+    // A typo: nothing matches, the list hides but isn't dropped.
+    typ(&mut h, "x");
+    steps(&mut h, 3);
+    assert!(shown(h.state()).is_empty());
+    assert!(h.state().app.completion.is_some());
+    // Backspace brings it back.
+    press(&mut h, Modifiers::NONE, Key::Backspace);
+    assert!(wait(&mut h, 5, |g| shown(g) == ["sessionCreation"]), "{:?}", shown(h.state()));
+    assert_eq!(asked(&d), ["s"], "still filtered, not asked again");
+    // Deleting before where it was asked (the server's list was for "s"): asked again.
+    h.state_mut().app.completion = None;
+    for _ in 0..12 {
+        press(&mut h, Modifiers::NONE, Key::Backspace);
+    }
+    typ(&mut h, "sa");
+    // Asked for at "sa" (Ctrl+Space): the server's list is only for "sa"…
+    h.state_mut().app.run(crate::commands::Command::Completion);
+    assert!(wait(&mut h, 5, |g| shown(g) == ["save"]
+        && g.app.completion.as_ref().is_some_and(|c| c.asked.col == 2)));
+    // …so deleting to "s" asks for "s" again.
+    let before = asked(&d).len();
+    press(&mut h, Modifiers::NONE, Key::Backspace);
+    assert!(wait(&mut h, 5, |g| shown(g).len() == 4), "{:?}", shown(h.state()));
+    assert!(asked(&d).len() > before, "{:?}", asked(&d));
+    assert_eq!(asked(&d).last().map(String::as_str), Some("s"));
+}
+
+/// Hover: Markdown is drawn as such, a code block is highlighted as its fence's
+/// language, and a long text scrolls inside the popup (the wheel there doesn't scroll
+/// the editor).
+#[test]
+#[cfg(unix)]
+fn hover_highlights_code_and_scrolls() {
+    let text: String = (0..80).map(|i| format!("word{i} more text here\n")).collect();
+    let d = project("hover_md", &[("a.fake", &text)]);
+    let Some(server) = file_ops_server(&d) else {
+        eprintln!("skipped: no python3");
+        return;
+    };
+    let mut cfg = test_config(&d);
+    cfg.merge_str(&format!(
+        r#"
+        [[languages]]
+        name = "fakelang"
+        extensions = ["fake"]
+        servers = ["fake_file_ls"]
+        [[servers]]
+        name = "fake_file_ls"
+        command = "{}"
+        "#,
+        server.display()
+    ))
+    .unwrap();
+    let gui = Gui::headless(d.clone(), cfg);
+    let mut h = Harness::builder()
+        .with_size(egui::Vec2::new(1200.0, 720.0))
+        .with_accessibility_check(false)
+        .wgpu()
+        .build_ui_state(|ui, g: &mut Gui| g.frame(ui), gui);
+    steps(&mut h, 2);
+    h.state_mut().app.open_file(&d.join("a.fake"), true);
+    assert!(wait(&mut h, 10, |g| g.app.lsp.clients.values().any(|c| c.ready)));
+    h.state_mut().app.buf_mut().unwrap().goto(crate::editor::Pos::new(20, 2));
+    steps(&mut h, 2);
+    h.state_mut().app.run(crate::commands::Command::Hover);
+    assert!(wait(&mut h, 5, |g| g.app.hover.is_some()));
+    steps(&mut h, 4);
+    let hv = h.state().app.hover.clone().unwrap();
+    // The code block: highlighted (some span), the prose: Markdown.
+    match &hv.parts[0] {
+        crate::app::HoverPart::Code(lines, spans) => {
+            assert_eq!(lines, &["public static String greet(String name)"]);
+            assert!(!spans[0].is_empty(), "highlighted as Java");
+        }
+        p => panic!("{p:?}"),
+    }
+    assert!(matches!(&hv.parts[1], crate::app::HoverPart::Text(t) if t.contains("**documentation**")));
+    let painted = painted_text(&h);
+    assert!(painted.contains("documentation") && !painted.contains("**"), "Markdown drawn");
+    // At most 60% of the editor tall; the wheel over it scrolls it, not the editor.
+    let r = h.state().hover_rect_for_test().expect("popup shown");
+    assert!(r.height() < 720.0 * 0.62, "{r:?}");
+    shot(&mut h, "hover_markdown");
+    let top = h.state().app.buf().unwrap().scroll_y;
+    assert!(!painted.contains("Paragraph 39"), "the end is out of view");
+    h.event(Event::PointerMoved(r.center()));
+    for _ in 0..30 {
+        h.event(Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Line,
+            delta: egui::vec2(0.0, -3.0),
+            modifiers: Modifiers::NONE,
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+        });
+        steps(&mut h, 1);
+    }
+    steps(&mut h, 10);
+    assert!(h.state().app.hover.is_some(), "still shown");
+    assert!(painted_text(&h).contains("Paragraph 39"), "scrolled to the end");
+    assert_eq!(h.state().app.buf().unwrap().scroll_y, top, "the editor didn't scroll");
+    shot(&mut h, "hover_markdown_scrolled");
 }

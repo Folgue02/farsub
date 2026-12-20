@@ -28,7 +28,7 @@ impl App {
         }
         // Completion navigation (literal Ctrl on macOS; on other platforms Ctrl+N/P only
         // navigate while the list is open).
-        if self.completion.is_some()
+        if self.comp_visible()
             && self.focus == Focus::Editor
             && k.ctrl
             && !k.sup
@@ -45,7 +45,7 @@ impl App {
         }
         // Esc closes the completion list first (in the editor's keys), then this popup.
         if self.signature.is_some()
-            && self.completion.is_none()
+            && !self.comp_visible()
             && self.focus == Focus::Editor
             && k.code == KeyCode::Esc
         {
