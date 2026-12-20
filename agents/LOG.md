@@ -2,6 +2,25 @@
 
 Newest first. One entry per session; the commits hold the details.
 
+## 2026-12-20: method stubs from completion keep the indentation
+
+Branch: `feature/completion-indent` (from `develop`), on the owner's Linux machine.
+
+- The owner reported that a stub generated for an interface method landed at indent 0
+  (jdtls). Asked jdtls directly: its override completion item sends
+  `@Override\npublic double area() {\n\t…\n}` with `insertTextMode: 2` (adjust
+  indentation), which leaves indenting the lines after the first to the editor; FarSub
+  inserted them as they came. The "Add unimplemented methods" quick fix is a different
+  path and comes already indented (with tabs).
+- Fixed: `Buffer::indent_inserted` gives those lines the line's indentation and writes
+  the item's tabs and spaces the way the file indents; `CompItem.adjust_indent` is false
+  only for `insertTextMode` asIs. FarSub now declares `insertTextModeSupport`.
+- Tests: `inserted_text_follows_the_line_indentation` (unit),
+  `completion_stub_follows_the_line_indentation` (fake server). Checked with real jdtls
+  through the headless GUI: `are` + Enter in a class body gives a stub indented by 4/8.
+- Open: workspace edits (quick fixes) are applied as sent, so jdtls's tabs land in a
+  file indented with spaces.
+
 ## 2026-12-20: completion keeps up with typing and Backspace; hover popup
 
 Branch: `feature/completion-session` (from `develop`), on the owner's Linux machine.

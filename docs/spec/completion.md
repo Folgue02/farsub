@@ -15,6 +15,11 @@
   asks the server again, since its list was only for the longer word; meanwhile what it
   sent is filtered. While the list is hidden, Esc and Ctrl+N / Ctrl+P do their usual
   work. Moving off the word, or typing a character that isn't part of a word, closes it.
+- **Multi-line items** (fixed 2026-12-20): an item spanning several lines (jdtls's
+  method stubs: `@Override`, the signature, the body) is written relative to where it
+  goes. Each line after the first gets that line's indentation, and the item's own
+  leading tabs (one level each) and spaces become the file's indentation (spaces or
+  tabs). An item the server marks `insertTextMode` asIs goes in unchanged.
 - **Partial lists** (fixed 2026-12-20): a server may send only some of the matches and
   say so (`isIncomplete`; jdtls stops at 50, so after `@` it lists 50 of the hundreds of
   annotations in a Spring project). While a list is partial, each typed or deleted

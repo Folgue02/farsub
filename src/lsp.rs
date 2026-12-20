@@ -396,7 +396,8 @@ fn initialize_params(root: &Path) -> Value {
             "textDocument": {
                 "synchronization": {"didSave": true},
                 "completion": {
-                    "completionItem": {"snippetSupport": false, "documentationFormat": ["plaintext", "markdown"]},
+                    "completionItem": {"snippetSupport": false, "documentationFormat": ["plaintext", "markdown"],
+                                       "insertTextModeSupport": {"valueSet": [1, 2]}},
                     "contextSupport": true
                 },
                 "hover": {"contentFormat": ["plaintext", "markdown"]},

@@ -393,6 +393,9 @@ pub struct CompItem {
     pub filter: String,
     pub sort: String,
     pub additional: Vec<(Pos, Pos, String)>,
+    /// Lines after the first take the indentation of the line it goes into
+    /// (`insertTextMode` adjustIndentation, the default); false for asIs.
+    pub adjust_indent: bool,
 }
 
 pub struct Completion {

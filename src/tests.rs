@@ -4514,6 +4514,7 @@ fn completion_kinds_have_codicons() {
             filter: format!("item_{k}"),
             sort: String::new(),
             additional: vec![],
+            adjust_indent: true,
         })
         .collect();
     let shown = (0..items.len()).collect();
@@ -5663,6 +5664,7 @@ fn completion_imports_keep_the_cursor_on_the_name() {
             filter: "Date".into(),
             sort: "~Date".into(),
             additional,
+            adjust_indent: true,
         };
         h.state_mut().app.completion = Some(crate::app::Completion {
             buf_id: id,
@@ -7587,7 +7589,16 @@ while True:
         before = line[:p["position"]["character"]]
         word = before[len(before.rstrip("abcdefghijklmnopqrstuvwxyz")):]
         open(os.path.join(root, "completion.log"), "a").write(word + "\n")
-        if word.startswith("s"):
+        if word.startswith("ov"):
+            # A method stub, like Java's servers send: lines after the first are indented
+            # relative to the line it goes into, with a tab per level.
+            at = p["position"]
+            send({"jsonrpc": "2.0", "id": mid, "result": {"isIncomplete": False, "items": [{
+                "label": "over() : int", "filterText": "over", "insertTextMode": 2,
+                "textEdit": {"range": {"start": {"line": at["line"], "character": at["character"] - len(word)},
+                                       "end": at},
+                             "newText": "@Override\npublic int over() {\n\treturn 0;\n}"}}]}})
+        elif word.startswith("s"):
             # The whole list (complete): fixed names that start with the word.
             names = ["sessionCreation", "sessionId", "sessionTimeout", "save"]
             send({"jsonrpc": "2.0", "id": mid, "result": {"isIncomplete": False,
@@ -8344,6 +8355,53 @@ fn completion_survives_typos_and_backspace() {
     assert!(wait(&mut h, 5, |g| shown(g).len() == 4), "{:?}", shown(h.state()));
     assert!(asked(&d).len() > before, "{:?}", asked(&d));
     assert_eq!(asked(&d).last().map(String::as_str), Some("s"));
+}
+
+/// A multi-line completion (a method stub) takes the indentation of the line it goes
+/// into, written the way the file indents (spaces here, where the server sent tabs).
+#[test]
+#[cfg(unix)]
+fn completion_stub_follows_the_line_indentation() {
+    let d = project("comp_indent", &[("a.fake", "class A {\n    int x;\n    \n}\n")]);
+    let Some(server) = file_ops_server(&d) else {
+        eprintln!("skipped: no python3");
+        return;
+    };
+    let mut cfg = test_config(&d);
+    cfg.merge_str(&format!(
+        r#"
+        [[languages]]
+        name = "fakelang"
+        extensions = ["fake"]
+        servers = ["fake_file_ls"]
+        [[servers]]
+        name = "fake_file_ls"
+        command = "{}"
+        "#,
+        server.display()
+    ))
+    .unwrap();
+    let gui = Gui::headless(d.clone(), cfg);
+    let mut h = Harness::builder()
+        .with_size(egui::Vec2::new(1200.0, 720.0))
+        .with_accessibility_check(false)
+        .wgpu()
+        .build_ui_state(|ui, g: &mut Gui| g.frame(ui), gui);
+    steps(&mut h, 2);
+    h.state_mut().app.open_file(&d.join("a.fake"), true);
+    assert!(wait(&mut h, 10, |g| g.app.lsp.clients.values().any(|c| c.ready)));
+    h.state_mut().app.buf_mut().unwrap().goto(Pos::new(2, 4));
+    typ(&mut h, "ov");
+    assert!(wait(&mut h, 5, |g| g.app.comp_visible_for_test()));
+    press(&mut h, Modifiers::CTRL, Key::N);
+    press(&mut h, Modifiers::NONE, Key::Enter);
+    steps(&mut h, 2);
+    let b = h.state().app.buf().unwrap();
+    assert_eq!(
+        b.lines.join("\n"),
+        "class A {\n    int x;\n    @Override\n    public int over() {\n        return 0;\n    }\n}\n"
+    );
+    assert_eq!((b.cursor.line, b.cursor.col), (5, 5));
 }
 
 /// Hover: Markdown is drawn as such, a code block is highlighted as its fence's
