@@ -5,6 +5,23 @@
 - **Nothing is selected when the list opens.** Ctrl+N / Ctrl+P select the next/previous
   item. On Windows/Linux these keys only navigate while the list is open (otherwise they are
   Cmd+N / Cmd+P = New File / Goto Anything). Mouse click selects and accepts.
+- **Accepting inserts** (decided 2026-12-20): the item replaces the word up to the
+  cursor; what's after the cursor stays (`getName` at `get|Value` gives `getNameValue`).
+  It used to swallow the rest of the word too.
+- **The list** (decided 2026-12-20): each row shows the kind icon, the name with its
+  signature dim right after it (`jsonString(Object value)`), and where it comes from dim
+  at the right end (`com.fasterxml.jackson.annotation`), from the server's
+  `labelDetails`. The list is as wide as its rows, up to the editor's width; when they
+  don't fit, the signature and then the name end in "…", and the origin is cut from the
+  left (`…jackson.annotation`) or left out. Texts never overlap. When more items match
+  than the 10 rows show, a thin scrollbar at the right edge says so, its thumb following
+  the selection (it's only an indicator, like the command palette's).
+- **The selected item's panel** (decided 2026-12-20): beside the list (under or over it
+  when there's no room) the selected item's detail, highlighted as code, and its
+  documentation, asked from the server (`completionItem/resolve`) when the list left
+  them out. A detail that only repeats the row (`java.lang.String` for `String` from
+  `java.lang`) isn't shown; with nothing else there is no panel. Nothing is selected
+  when the list opens, so the panel appears with Ctrl+N / Ctrl+P.
 - Enter / Tab accept the selected item. With nothing selected they behave normally
   (newline / indent) and close the list. Esc closes it. Arrow keys and Page Up/Down move
   the editor cursor and close the list. Typing more characters refilters the list and

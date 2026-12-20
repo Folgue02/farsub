@@ -32,6 +32,8 @@ pub enum Pending {
     /// `update`: asked again because the caret moved (dropped if the popup closed since).
     SignatureHelp { buf: usize, pos: Pos, open: Option<Pos>, manual: bool, update: bool },
     ResolveAction { buf: usize },
+    /// completionItem/resolve for item `idx` of the open list (checked by label).
+    CompletionResolve { buf: usize, idx: usize, label: String },
     /// The text of an address that isn't a file (`ServerConfig::contents`), to show at a
     /// position.
     Contents { uri: String, line: u32, character: u32 },
@@ -397,7 +399,9 @@ fn initialize_params(root: &Path) -> Value {
                 "synchronization": {"didSave": true},
                 "completion": {
                     "completionItem": {"snippetSupport": false, "documentationFormat": ["plaintext", "markdown"],
-                                       "insertTextModeSupport": {"valueSet": [1, 2]}},
+                                       "insertTextModeSupport": {"valueSet": [1, 2]},
+                                       "labelDetailsSupport": true,
+                                       "resolveSupport": {"properties": ["detail", "documentation"]}},
                     "contextSupport": true
                 },
                 "hover": {"contentFormat": ["plaintext", "markdown"]},

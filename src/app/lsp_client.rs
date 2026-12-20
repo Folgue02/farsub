@@ -549,6 +549,7 @@ impl App {
                     .into_iter()
                     .take(2000)
                     .map(|it| {
+                        let raw = serde_json::to_value(&it).ok();
                         let snippet = it.insert_text_format == Some(lt::InsertTextFormat::SNIPPET);
                         let (text, start) = match &it.text_edit {
                             Some(lt::CompletionTextEdit::Edit(e)) => (
@@ -589,19 +590,26 @@ impl App {
                             filter: it.filter_text.clone().unwrap_or_else(|| it.label.clone()),
                             sort: it.sort_text.clone().unwrap_or_else(|| it.label.clone()),
                             kind: it.kind.map(|k| completion_kind(kind_num(&k))).unwrap_or(""),
-                            // `labelDetails.description` (e.g. the module a type would be
-                            // imported from) when the server gives no `detail`.
-                            detail: it
-                                .detail
-                                .filter(|d| !d.is_empty())
-                                .or_else(|| it.label_details.and_then(|l| l.description))
+                            label_detail: it
+                                .label_details
+                                .as_ref()
+                                .and_then(|l| l.detail.clone())
                                 .unwrap_or_default(),
+                            description: it
+                                .label_details
+                                .as_ref()
+                                .and_then(|l| l.description.clone())
+                                .unwrap_or_default(),
+                            detail: it.detail.unwrap_or_default(),
+                            doc: doc_text(it.documentation),
                             label: it.label,
                             insert,
                             edit_start: start,
                             additional,
                             adjust_indent: it.insert_text_mode
                                 != Some(lt::InsertTextMode::AS_IS),
+                            raw,
+                            resolved: false,
                         }
                     })
                     .collect();
@@ -973,6 +981,32 @@ impl App {
                 self.code_actions = list.into_iter().map(|a| (cid, buf, a)).collect();
                 items.extend(self.editor_actions(cid));
                 self.show_code_actions(items);
+            }
+            Pending::CompletionResolve { buf, idx, label } => {
+                let Ok(it) = serde_json::from_value::<lt::CompletionItem>(result) else {
+                    return;
+                };
+                let Some(c) = self.completion.as_mut().filter(|c| c.buf_id == buf) else {
+                    return;
+                };
+                let Some(item) = c.items.get_mut(idx).filter(|i| i.label == label) else {
+                    return;
+                };
+                if let Some(d) = it.detail.filter(|d| !d.is_empty()) {
+                    item.detail = d;
+                }
+                let doc = doc_text(it.documentation);
+                if !doc.is_empty() {
+                    item.doc = doc;
+                }
+                if let Some(l) = it.label_details {
+                    if let Some(d) = l.detail {
+                        item.label_detail = d;
+                    }
+                    if let Some(d) = l.description {
+                        item.description = d;
+                    }
+                }
             }
             Pending::ResolveAction { buf } => {
                 if result.is_object() {
@@ -1433,5 +1467,14 @@ impl App {
         center(b, pg);
         self.set_cur(i);
         self.focus = Focus::Editor;
+    }
+}
+
+/// A completion item's documentation as Markdown (plain text is kept as it is).
+fn doc_text(d: Option<lt::Documentation>) -> String {
+    match d {
+        Some(lt::Documentation::String(s)) => s,
+        Some(lt::Documentation::MarkupContent(m)) => m.value,
+        None => String::new(),
     }
 }
